@@ -18,7 +18,7 @@ import { ripioRampUrl } from "@/lib/ripio";
 import { TEXTILE_NAIRA_WITHDRAW, TEXTILE_SWAP_TO_CNGN } from "@/lib/textile";
 import { ReapproveButton, useApprovalCover } from "@/components/Reapprove";
 import { ActionBar, Amount, CopyValue, MINIPAY_DEPOSIT_URL, Skeleton } from "@/components/ui";
-import { CNGN, isConfigured, tokenFor, USDT, type TokenInfo } from "@/lib/config";
+import { CNGN, isConfigured, NAIRA_PAYOUTS_ENABLED, tokenFor, USDT, type TokenInfo } from "@/lib/config";
 import { flagOf, REGIONS, regionOf, type Region } from "@/lib/regions";
 import { one, type Schedule } from "@/lib/types";
 
@@ -140,6 +140,15 @@ export default function SchedulesPage() {
       </section>
 
       <ApprovalStrip token={token} />
+      {/* Naira into a Nigerian bank account, once, through Paycrest. In
+          MiniPay too: the recipient is a bank account, so nothing about it
+          breaks MiniPay's no-address rules. */}
+      {NAIRA_PAYOUTS_ENABLED && (
+        <Link href="/naira" className="well-btn mt-3 w-full">
+          <Icon name="account_balance" size={18} />
+          Send to a Nigerian bank
+        </Link>
+      )}
       {/* Getting the selected local currency in and out — a sender who holds
           no pesos or cNGN gets them here, not halfway through the send form.
           Links only; never inside MiniPay, which shows none of these. */}

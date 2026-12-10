@@ -192,6 +192,18 @@ export const executorAbi = [
 ] as const;
 
 export const erc20Abi = [
+  // A naira payout's deposit: the sender's wallet sends the order's exact
+  // amount to Paycrest's address for it (app/naira).
+  {
+    type: "function",
+    name: "transfer",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "to", type: "address" },
+      { name: "amount", type: "uint256" },
+    ],
+    outputs: [{ type: "bool" }],
+  },
   {
     type: "function",
     name: "approve",

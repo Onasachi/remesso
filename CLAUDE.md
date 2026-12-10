@@ -48,6 +48,9 @@ deno test supabase/functions/_shared/preflight.test.ts
 # first-payment rewards — who earns one: a verified person's first real payment to someone else
 deno test --allow-env supabase/functions/_shared/rewards.test.ts
 
+# naira bank payouts (Paycrest) — amounts, status order, webhook signature
+deno test --allow-env supabase/functions/_shared/paycrest.test.ts
+
 # mirror status — a pause is a pause, not "completed"
 deno test supabase/functions/_shared/schedule-status.test.ts
 
@@ -156,6 +159,7 @@ deno check supabase/functions/*/index.ts
 cd web && npx tsc --noEmit && npx next build && npm start   # localhost:3000
 
 # deploy
+supabase functions deploy naira-payout paycrest-webhook reconcile-naira-payouts
 supabase functions deploy execute-due-runs cngn-webhook reconcile-redemptions \
   cngn-proxy balance-poller self-verify self-webhook confirm-schedule
 supabase secrets set --env-file .env.functions
@@ -299,6 +303,9 @@ the app opens on BNB Smart Chain. On the web home screen cNGN always has a tile,
 "Get cNGN" (Textile swap USDT→cNGN) and "Withdraw to bank"
 (`app.textilecredit.com/s/sell?chainId=42220`, Textile's Withdraw NGN).
 
+**Superseded for one-off payouts on 2026-12-10: see "Naira to a bank —
+Paycrest" below.** What follows still holds for Textile.
+
 **Recipients cash out to their own bank, never to a sender's choice of
 account (Textile, 2026-10-15, `docs/textile-ramp-answers.md`).** Busha and
 Noblocks require the bank account to belong to the customer selling, Celo has
@@ -364,6 +371,69 @@ when added. `unitsPerUsd` is 18, 950 and 3 (open.er-api: 18.67, 989, 3.45,
 rounded down). wCOP went from 3,200 to 3,100 the same day: the peso had
 gained to 3,143, so its cap allowed $1,018. Ripio's ramp refuses automated
 reads, so whether it ramps the three on Celo wasn't checked.
+
+## Naira to a bank — Paycrest (backend live 2026-12-10)
+
+A sender pays naira into any Nigerian bank account, once, from their own
+wallet, in MiniPay too. Paycrest (KYB done, key `PAYCREST_API_KEY`) creates
+the order and its provider pays the bank. `app/naira` is the screen,
+`naira-payout` the function and `_shared/paycrest.ts` the logic
+(`paycrest.test.ts`).
+
+- **One-off only, by decision.** Every Paycrest order has its own deposit
+  address, valid for minutes, and V5 pins one destination per schedule for
+  good. A recurring naira payout needs a new contract that calls Paycrest's
+  on-chain Gateway. That's not built.
+- **Remesso holds nothing.**
+  - The wallet sends the order's exact `amountToTransfer` straight to its
+    `receiveAddress` (ERC-20 `transfer`).
+  - `refundAddress` is the sender row's wallet, which must be the wallet
+    connected (409 otherwise). A payout that can't be made, or a deposit
+    after expiry, comes back there.
+- **No address is shown.** The recipient is a bank account and the deposit
+  address is never rendered, so MiniPay's rules hold. In MiniPay only USDT
+  and USDC are offered; outside it, cNGN too.
+- **The name is the check.** `verify` asks the bank for the holder's name.
+  `create` asks again rather than trusting the browser. When Paycrest
+  answers "OK" with no name, the sender types it, and the screen says the
+  bank didn't confirm it. Only the masked number is stored.
+- **What Paycrest sends back is checked before the sender signs:** the
+  network, an address, a rate, and a total between the amount and 5% plus
+  one dollar's worth above it. Otherwise the order is `create_failed`.
+- **Metered** by `note_naira_payout_call`: 30 account checks and 10 orders per
+  session per day. Each costs our key, and an unmetered check answers
+  "whose account is this".
+- **Status only moves forward** (`nextStatus`). `validated` means the bank
+  was paid. `expired` → `refunded` is the one move out of a final status: a
+  late deposit comes back.
+- **The webhook is not load-bearing.** `reconcile-naira-payouts` (cron, every
+  2 min) asks `GET /v2/sender/orders/{id}` about every open order, and the
+  screen polls too. `paycrest-webhook` needs `PAYCREST_API_SECRET` and answers
+  503 without it, so Paycrest keeps retrying for 24h.
+- **Flags, both off by default:** `NAIRA_PAYOUTS_ENABLED` (backend, 403
+  before anything) and `NEXT_PUBLIC_ENABLE_NAIRA_PAYOUTS` (the screen, the
+  home button, the send form's chip). They are separate from the cNGN rail
+  flags, which stay off.
+- **Optional:** `NAIRA_PAYOUT_FEE_PERCENT` with `NAIRA_PAYOUT_FEE_ADDRESS` is
+  Paycrest's `senderFeePercent`, which is Remesso's cut. It is zero unless
+  set. `NAIRA_PAYOUT_MIN_USD` / `NAIRA_PAYOUT_MAX_USD` default to $1 and
+  $1,000.
+- **Paycrest on Celo, checked 2026-12-10:** USDT, USDC and cNGN (network fee
+  0.02 USDT, 28 cNGN). 448 NGN institutions, including OPay, PalmPay and
+  Moniepoint. USDT sold at ₦1,481.76. `/v2/verify-account` answers with
+  the name as a string.
+- **Deployed 2026-12-10:**
+  - the migration, the three functions, `PAYCREST_API_KEY` and
+    `NAIRA_PAYOUTS_ENABLED=1`;
+  - smoke-tested live: banks, a quote, the $1 floor, the reconcile pass and
+    the webhook's 503 without a secret.
+- **Paycrest gave no API secret,** so the webhook stays off and the cron is
+  the only path to "paid".
+- **Not yet done:**
+  - the web flag on Vercel;
+  - a first real payout;
+  - deciding whether a naira payout counts for first-payment rewards (it
+    doesn't now: `_shared/rewards.ts` reads `payment_events`).
 
 ## MiniPay: recipients are phone numbers — live 2026-10-11
 
@@ -1339,7 +1409,10 @@ every sender re-authorising, so it is a deliberate decision, not a default.
 
 ## Open blockers
 
-- **Regulatory — blocking for launch.** Instructing naira payouts to third
+- **Regulatory — blocking for launch.** (2026-12-10: the user chose to ship
+  one-off naira payouts through Paycrest, a KYB'd sender whose providers pay
+  the bank. Whether that settles the question for Remesso is still a lawyer's
+  call.) Instructing naira payouts to third
   parties is a money-transmission question. Needs a Nigerian fintech lawyer.
 - **cNGN account is not verified.** ₦100,000 + KYB, required before
   `redeemAsset` works at all.

@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { isAddress } from "viem";
 import { fetchBanks, verifyAccount, type AccountDetails } from "@/lib/api";
-import { BANK_PAYOUTS_ENABLED, CNGN_RAILS_ENABLED, DIRECT_TOKENS, type TokenInfo } from "@/lib/config";
+import { BANK_PAYOUTS_ENABLED, CNGN_RAILS_ENABLED, DIRECT_TOKENS, NAIRA_PAYOUTS_ENABLED, type TokenInfo } from "@/lib/config";
+import Link from "next/link";
 import { isMiniPay } from "@/lib/wagmi";
 import { useAllowedDirectTokens, useIsMiniPay } from "@/lib/hooks";
 import { lookupPhone } from "@/lib/phoneLookup";
@@ -203,10 +204,20 @@ export function RecipientStep({
                   <Icon name="check_circle" size={18} fill className="text-naira" />
                   Arrives in their MiniPay as {value.token.symbol}
                 </p>
-                {/* Naira in a bank, for a Nigerian recipient of USDT: theirs
-                    to do on Textile (lib/textile.ts). Not inside MiniPay,
-                    which has its own cash-out. */}
-                {!inMiniPay && textileNairaCashOut(value.token) && (
+                {/* Naira straight into their bank, once, through Paycrest
+                    (app/naira) — in MiniPay too. Without it, a Nigerian
+                    recipient of USDT cashes out themselves on Textile
+                    (lib/textile.ts), outside MiniPay only. */}
+                {NAIRA_PAYOUTS_ENABLED ? (
+                  <Link
+                    href="/naira"
+                    className="mt-2 inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[12px] text-ink-2 transition hover:border-ink-3 hover:text-ink"
+                  >
+                    <span>🇳🇬</span>
+                    Naira to a bank account? Send it once
+                    <Icon name="arrow_forward" size={14} />
+                  </Link>
+                ) : !inMiniPay && textileNairaCashOut(value.token) && (
                   <a
                     href={textileNairaCashOut(value.token)!}
                     target="_blank"
