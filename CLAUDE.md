@@ -503,8 +503,10 @@ triggers runs.
   after 1s; MiniPay's webview blocks the switch, so the request is lost and
   Self opens with nothing to approve (its "Deferred linking" screen).
   `window.open` does not get past it either. What works: copy the link, open
-  it in Chrome or Safari, approve, return to MiniPay. `IdentityCard` does
-  exactly that inside MiniPay. Do not "fix" it back to a direct button.
+  it in Chrome or Safari, approve, return to MiniPay. **Since 2026-12-11 Self
+  is web-only:** `IdentityCard` renders nothing in MiniPay, and the reward
+  sheet there asks for MiniPay's verified phone number instead, which already
+  counts as a person. On the web it is still a direct button.
 - Self's redirect after approval lands in the browser, not MiniPay — that is
   what `/verified` is for. Landing back inside MiniPay would need MiniPay's
   `link.minipay.xyz/browse` deeplink, which MiniPay provisions on request.

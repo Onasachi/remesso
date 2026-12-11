@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useIdentity, useIsMiniPay, useSenderId } from "@/lib/hooks";
+import { useIdentity, useIsMiniPay, useMiniPayState, useSenderId } from "@/lib/hooks";
 import { startIdentityCheck, type IdentityStanding } from "@/lib/api";
 import { Pill } from "./StatusPill";
 import { Icon } from "./Icon";
@@ -10,7 +10,12 @@ import { Icon } from "./Icon";
 /// Optional identity check through Self. Blocks nothing: a sender who never
 /// verifies can do everything a verified one can. So it sits quietly on the
 /// home screen as one row, and once done it shrinks to a badge.
+///
+/// Never in MiniPay (2026-12-11, by decision): MiniPay can't open the Self app
+/// (see OpenSelf), and its attested phone number already counts as a person
+/// for rewards. Hidden until detection says "not MiniPay", so it never flashes.
 export function IdentityCard() {
+  const miniPay = useMiniPayState();
   const { data, isPending } = useIdentity();
   const { data: senderId } = useSenderId();
   const qc = useQueryClient();
@@ -29,7 +34,7 @@ export function IdentityCard() {
     },
   });
 
-  if (isPending || !data) return null;
+  if (miniPay !== false || isPending || !data) return null;
   const { available, verified, latest } = data;
 
   if (verified) {
