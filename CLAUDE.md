@@ -69,6 +69,9 @@ deno test --allow-env --unstable-sloppy-imports web/lib/format.test.ts
 # approval size — one approval covers every transfer the contract will run
 deno test --allow-env --unstable-sloppy-imports web/lib/allowance.test.ts
 
+# icons — every icon the app names is in the self-hosted font subset
+(cd web && deno test --allow-read lib/icons.test.ts)
+
 # phone numbers — E.164 normalisation and masking for MiniPay recipients
 (cd web && deno test --unstable-sloppy-imports lib/phone.test.ts)   # from web/: needs its node_modules
 
@@ -1517,13 +1520,14 @@ every sender re-authorising, so it is a deliberate decision, not a default.
 ## Conventions
 
 **Icons are a self-hosted subset of Material Symbols Rounded**
-(`web/public/fonts/material-symbols-rounded.woff2`, about 43 KB, through
+(`web/public/fonts/material-symbols-rounded.woff2`, about 47 KB, through
 `components/Icon.tsx`). It holds only the glyphs the app uses. A name missing
-from the subset renders as its letters ("arrow_back"). To add one, re-fetch the
-subset with the full list:
+from the subset renders as its letters ("arrow_back"); that shipped on
+2026-12-11 for four new icons. The list is `web/scripts/material-symbols-icons.txt`.
+To add one, add it there and re-fetch the subset with the whole list:
 `https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,300..500,0..1,0&icon_names=<comma list>`
 (send a browser User-Agent to get woff2), then save the woff2 it points to over
-the file. Tokens are grouped for people by `lib/regions.ts` (Dollars, LatAm,
+the file, and bump `?v=` in `globals.css`. Tokens are grouped for people by `lib/regions.ts` (Dollars, LatAm,
 Nigeria), derived from `currency`. The design lives in Claude Design project
 `933d153d-0c34-44ad-864c-f7b9842415a5` ("Remesso Minimal").
 

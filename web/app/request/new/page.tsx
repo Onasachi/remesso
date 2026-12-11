@@ -139,7 +139,7 @@ export default function NewRequestPage() {
         <div>
           <p className="label">Paid in</p>
           <div className="grid grid-cols-4 gap-2">
-            {tokens.slice(0, inMiniPay ? 4 : 8).map((x) => (
+            {tokens.map((x) => (
               <button key={x.symbol} type="button" onClick={() => setToken(x)} aria-pressed={x.symbol === t.symbol}
                 className={`tile min-h-11 px-1 text-center text-[15px] font-medium ${x.symbol === t.symbol ? "tile-on" : ""}`}>
                 {x.symbol}

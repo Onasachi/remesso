@@ -72,14 +72,14 @@ export default function ScheduleDetailPage() {
   if (loadError) {
     return (
       <div className="notice-danger mt-2 flex items-center justify-between gap-3">
-        <span>Couldn&rsquo;t load this schedule. Check your connection.</span>
+        <span>Couldn&rsquo;t load this payment. Check your connection.</span>
         <button className="btn-ink btn-sm shrink-0" onClick={() => refetch()}>
           Retry
         </button>
       </div>
     );
   }
-  if (!schedule) return <div className="notice-info mt-2">This schedule doesn&rsquo;t exist.</div>;
+  if (!schedule) return <div className="notice-info mt-2">This payment doesn&rsquo;t exist.</div>;
 
   const recipient = one(schedule.recipients);
   const isBank = recipient?.payout_type === "ngn_bank";
@@ -219,7 +219,7 @@ export default function ScheduleDetailPage() {
           <p className="mt-2 text-[15px] text-ink-2">
             {once
               ? `Once · ${new Date(schedule.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`
-              : `Was ${everyLabel(schedule.interval_seconds).toLowerCase()}`}
+              : `Was ${everyLabel(schedule.interval_seconds).replace(" (testing)", "").toLowerCase()}`}
           </p>
         </div>
       </section>

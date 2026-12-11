@@ -126,8 +126,11 @@ export default function RequestPage() {
           <ul className="mt-4 divide-y divide-line/70 border-y border-line/70">
             {r.invoice.items.map((it, k) => (
               <li key={k} className="flex items-baseline justify-between gap-3 py-2 text-[14px]">
-                <span className="min-w-0 text-ink-2">{it.description}{it.quantity > 1 ? ` × ${it.quantity}` : ""}</span>
-                <span className="shrink-0 text-ink">{it.amount} {r.requested.token}</span>
+                <span className="min-w-0 text-ink-2">
+                  {it.description}
+                  {it.quantity > 1 && <span className="block text-[12px] text-ink-3">{it.quantity} × {it.amount} {r.requested.token}</span>}
+                </span>
+                <span className="shrink-0 text-ink">{token ? lineTotal(it.amount, it.quantity, token.decimals) : it.amount} {r.requested.token}</span>
               </li>
             ))}
           </ul>
@@ -176,7 +179,9 @@ export default function RequestPage() {
           {error && <div className="notice-danger mt-4" role="alert">{error}</div>}
           <ActionBar note={blocker ? <span className="inline-flex items-center gap-1.5"><Icon name="info" size={16} />{blocker}</span> : <span>Paid once, from your wallet. Nothing is sent until you sign.</span>}>
             <button className="btn-primary flex-1 rounded-[20px]" disabled={blocker !== null} onClick={pay}>
-              <Icon name="send" /> Pay {amountIn ? `${formatUnits(amountIn, token.decimals)} ${token.symbol}` : ""}
+              {/* The amount asked for; the exact total, fee included, is in the
+                  lines above. Six decimals on a button read as a mistake. */}
+              <Icon name="send" /> Pay {r.requested.amount} {token.symbol}
             </button>
           </ActionBar>
         </>
@@ -187,6 +192,12 @@ export default function RequestPage() {
       <p className="mt-6 text-center text-[13px]"><Link href="/" className="text-ink-3 underline-offset-2 hover:underline">Remesso home</Link></p>
     </div>
   );
+}
+
+/// An invoice line's total: its price times its quantity, exactly.
+function lineTotal(each: string, quantity: number, decimals: number): string {
+  const u = safeUnits(each, decimals);
+  return u === null ? each : formatUnits(u * BigInt(quantity), decimals);
 }
 
 function safeUnits(amount: string, decimals: number): bigint | null {

@@ -46,8 +46,11 @@ export function useSchedules() {
   const { data: senderId } = useSenderId();
   return useQuery({
     queryKey: ["schedules", senderId],
-    enabled: Boolean(senderId),
+    // `null` is an answer: a wallet that has never paid has no sender row, so
+    // it has no payments. Waiting on it instead left the list loading forever.
+    enabled: senderId !== undefined,
     queryFn: async () => {
+      if (!senderId) return [] as Schedule[];
       const { data, error } = await supabase()
         .from("schedules")
         .select("*, recipients(*)")
