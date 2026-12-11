@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useAccount } from "wagmi";
-import { justPaidAt, REWARD_WAIT, useIdentity, useMiniPayPhoneVerified, useMyReward, useRewardCampaign } from "@/lib/hooks";
+import { justPaidAt, REWARD_WAIT, useIdentity, useIsMiniPay, useMiniPayPhoneVerified, useMyReward, useRewardCampaign } from "@/lib/hooks";
 import { tokenFor } from "@/lib/config";
 import { formatUnits } from "@/lib/format";
 import { Icon } from "./Icon";
@@ -22,6 +22,8 @@ export function RewardBanner() {
   const { data: mine } = useMyReward();
   const phone = useMiniPayPhoneVerified();
   const { data: identity } = useIdentity();
+  // No Self in MiniPay: its phone number is the only way in there.
+  const inMiniPay = useIsMiniPay();
   const [open, setOpen] = useState(false);
   const { address } = useAccount();
   if (!c) return null;
@@ -56,8 +58,10 @@ export function RewardBanner() {
       : selfVerified
         ? "You're verified with Self, so you qualify."
         : phone
-          ? "Your MiniPay number already counts, so you qualify. Verifying with Self is optional."
-          : "First verify you're a person with Self. It's free and takes a minute with your passport.";
+          ? "Your MiniPay number already counts, so you qualify."
+          : inMiniPay
+            ? "Rewards go to MiniPay wallets with a verified phone number. Verify your number in MiniPay to qualify."
+            : "First verify you're a person with Self. It's free and takes a minute with your passport.";
 
   // Paid from this browser in the last two hours, and pay-rewards hasn't
   // picked it up yet (it only sees a payment once it is final, 23–31 minutes
@@ -123,7 +127,7 @@ export function RewardBanner() {
         </p>
 
         <div className="mt-5 grid gap-2">
-          {status && !qualifies ? (
+          {status && !qualifies && !inMiniPay ? (
             <button type="button" className="btn-primary w-full" onClick={toVerify}>
               Verify with Self
             </button>

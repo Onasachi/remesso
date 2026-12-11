@@ -372,7 +372,7 @@ rounded down). wCOP went from 3,200 to 3,100 the same day: the peso had
 gained to 3,143, so its cap allowed $1,018. Ripio's ramp refuses automated
 reads, so whether it ramps the three on Celo wasn't checked.
 
-## Naira to a bank — Paycrest (backend live 2026-12-10)
+## Naira to a bank — Paycrest (live 2026-12-10)
 
 A sender pays naira into any Nigerian bank account, once, from their own
 wallet, in MiniPay too. Paycrest (KYB done, key `PAYCREST_API_KEY`) creates
@@ -429,9 +429,11 @@ the order and its provider pays the bank. `app/naira` is the screen,
     the webhook's 503 without a secret.
 - **Paycrest gave no API secret,** so the webhook stays off and the cron is
   the only path to "paid".
+- **Web live 2026-12-10** (flag on Vercel). **First real payout the same
+  day:** 2 USDT (2.02 sent with the network fee) to an OPay account at
+  ₦1,473.61, `settled`; deposit `0xa984c4f6…9dff`, settlement
+  `0x21c44265…d696`. Paycrest gave no `payment_reference` on it.
 - **Not yet done:**
-  - the web flag on Vercel;
-  - a first real payout;
   - deciding whether a naira payout counts for first-payment rewards (it
     doesn't now: `_shared/rewards.ts` reads `payment_events`).
 
@@ -503,8 +505,10 @@ triggers runs.
   after 1s; MiniPay's webview blocks the switch, so the request is lost and
   Self opens with nothing to approve (its "Deferred linking" screen).
   `window.open` does not get past it either. What works: copy the link, open
-  it in Chrome or Safari, approve, return to MiniPay. `IdentityCard` does
-  exactly that inside MiniPay. Do not "fix" it back to a direct button.
+  it in Chrome or Safari, approve, return to MiniPay. **Since 2026-12-11 Self
+  is web-only:** `IdentityCard` renders nothing in MiniPay, and the reward
+  sheet there asks for MiniPay's verified phone number instead, which already
+  counts as a person. On the web it is still a direct button.
 - Self's redirect after approval lands in the browser, not MiniPay — that is
   what `/verified` is for. Landing back inside MiniPay would need MiniPay's
   `link.minipay.xyz/browse` deeplink, which MiniPay provisions on request.

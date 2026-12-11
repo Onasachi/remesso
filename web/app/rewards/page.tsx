@@ -53,7 +53,7 @@ export default function RewardsPage() {
           <li>One reward per person, not per wallet.</li>
           <li>
             You need to be verified as a person. In MiniPay your phone number already counts, so there&apos;s nothing
-            more to do, though you can also verify with Self if you like. With MetaMask, Trust Wallet or another
+            more to do. With MetaMask, Trust Wallet or another
             browser wallet, verify with the free Self passport check on the home screen, while connected with the
             wallet you pay from.
           </li>
