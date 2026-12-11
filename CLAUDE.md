@@ -48,6 +48,12 @@ deno test supabase/functions/_shared/preflight.test.ts
 # first-payment rewards — who earns one: a verified person's first real payment to someone else
 deno test --allow-env supabase/functions/_shared/rewards.test.ts
 
+# which request and invoice a payment answered (events API, webhooks)
+deno test supabase/functions/_shared/payment-links.test.ts
+# the backend's invoice id must be the SDK's (needs the SDK's config)
+deno test --allow-env --allow-read --unstable-sloppy-imports --config packages/remesso-sdk/deno.json \
+  supabase/functions/_shared/invoice.test.ts
+
 # naira bank payouts (Paycrest) — amounts, status order, webhook signature
 deno test --allow-env supabase/functions/_shared/paycrest.test.ts
 
@@ -1344,6 +1350,23 @@ every test it had and still had ways to pay twice and to stall a signer.
 - It answers 503 until it has a secret.
 - It answers 500 when `onPayment` throws, so Remesso retries with the same
   `webhook-id`.
+
+**Integrators' payments land in seconds, and name their request and invoice
+(2026-12-11).** Bitdrum's first schedules took up to five minutes: a schedule
+created outside the app waited for `sync-schedules` (every 5 min).
+- `_shared/adopt.ts` mirrors one schedule. `request-payment` `answer` and the
+  new `notify` action adopt it at once and wake `execute-due-runs` through
+  `invoke_edge_function` (the cron's own path), so a payment due now is sent
+  within seconds. `index-events` adopts from `ScheduleCreated` within a
+  minute; `sync-schedules` is the backstop. An empty `getSchedule` (a lagging
+  node) is never recorded as a skip.
+- Payment events (`payment-events`) and webhook payloads carry `requestId`
+  and `invoiceId`, read when built (`_shared/payment-links.ts`), never stored
+  on the event: a label must not move `seq` and re-send webhooks.
+- `payment_invoices` holds signed invoices registered with `request-payment`
+  `action: "invoice"` (`_shared/invoice.ts`; the recipient's signature is the
+  only authority). remesso-sdk's `invoices.create` registers; `invoices.register`
+  and `requests.notify` are new. Unpublished: the SDK release is the user's.
 
 **`request-payment`'s link carries `req=` since this phase.** The inbox already
 added it. Without it, a payer who paid from a shared link left the request

@@ -45,6 +45,10 @@ export type WebhookMessage = {
     early?: boolean;
     memo?: string | null;
     memoText?: string | null;
+    /** The payment request this payment answered, or null. */
+    requestId?: string | null;
+    /** The registered invoice it settled, or null. */
+    invoiceId?: `0x${string}` | null;
     txHash: `0x${string}`;
     logIndex: number;
     blockNumber: number;

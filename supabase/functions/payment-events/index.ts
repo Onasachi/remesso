@@ -24,6 +24,8 @@ const CORS = {
   "Access-Control-Allow-Methods": "GET, OPTIONS",
 };
 
+import { linksFor } from "../_shared/payment-links.ts";
+
 const KINDS = ["run", "schedule_created", "policy_payment", "policy_created", "policy_revoked"];
 const ROLES = ["to", "from", "agent", "any"];
 
@@ -59,7 +61,16 @@ Deno.serve(async (req) => {
     console.error("payment-events:", error.message);
     return json({ error: "could not read events" }, 500);
   }
-  const events = ((data ?? []) as unknown as Record<string, unknown>[]).map((e) => ({
+  const rows = (data ?? []) as unknown as Record<string, unknown>[];
+  // Which request and invoice each payment answered (`_shared/payment-links.ts`).
+  // A failed lookup leaves them null rather than failing the page.
+  let links: { requestId: string | null; invoiceId: string | null }[] = [];
+  try {
+    links = await linksFor(db, rows as never);
+  } catch (e) {
+    console.error("payment-events: links", (e as Error).message);
+  }
+  const events = rows.map((e, i) => ({
     seq: e.seq,
     chainId: e.chain_id,
     contract: e.contract,
@@ -73,6 +84,8 @@ Deno.serve(async (req) => {
     amountIn: e.amount_in,
     memo: e.memo,
     memoText: e.memo_text,
+    requestId: links[i]?.requestId ?? null,
+    invoiceId: links[i]?.invoiceId ?? null,
     runNumber: e.run_number,
     early: e.early,
     details: e.details,

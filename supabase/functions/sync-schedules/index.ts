@@ -24,10 +24,14 @@
 /// handful of `getSchedule` calls with no checkpoint to keep, no block range
 /// to page and no reorg to unwind. That is the right trade at a few hundred
 /// schedules. Past that, index `ScheduleCreated` instead.
+///
+/// Since 2026-12-11 this is the backstop, not the fast path: `request-payment`
+/// (`answer`, `notify`) and `index-events` adopt a new schedule within seconds
+/// or a minute (`_shared/adopt.ts`). This still finds whatever they missed.
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { CELO, runAmountProblem } from "../_shared/config.ts";
-import { getSchedule, nextScheduleId } from "../_shared/celo.ts";
-import { CNGN_RAILS_ENABLED, PAYOUT_DIRECT } from "../_shared/rails.ts";
+import { CELO } from "../_shared/config.ts";
+import { nextScheduleId } from "../_shared/celo.ts";
+import { type Adopted, adoptSchedule, dueSoon, wakeExecutor } from "../_shared/adopt.ts";
 
 const db = createClient(
   Deno.env.get("SUPABASE_URL")!,
@@ -39,25 +43,8 @@ const db = createClient(
 /// five hundred of them times out halfway and leaves the work half done.
 const BATCH = 25;
 
-/// `sane_interval` on the schedules table. A schedule below it is valid
-/// on-chain and cannot be mirrored, so it is reported rather than dropped
-/// silently — a payment nobody can explain is worse than one nobody can run.
-const MIN_INTERVAL = 300;
-
-const PAYOUT_NAME = ["wallet", "ngn_bank", "direct"] as const;
-
 /// How long a skipped id is left alone before it is read again.
 const SKIP_RECHECK_MS = 24 * 60 * 60 * 1000;
-
-/// Remember that `id` was looked at and not adopted, and why.
-async function noteSkip(id: bigint, reason: string) {
-  await db.from("schedule_sync_skips").upsert({
-    executor_address: CELO.executor.toLowerCase(),
-    onchain_id: String(id),
-    reason: reason.slice(0, 200),
-    checked_at: new Date().toISOString(),
-  });
-}
 
 Deno.serve(async () => {
   if (!CELO.executor) return json({ error: "no executor configured" }, 500);
@@ -99,175 +86,21 @@ Deno.serve(async () => {
   }
   if (!missing.length) return json({ scanned: Number(upper) - 1, adopted: 0, results: [] });
 
-  const results: unknown[] = [];
+  const results: Adopted[] = [];
   let adopted = 0;
 
   for (const id of missing) {
-    try {
-      const s = await getSchedule(id) as Onchain;
-
-      // Only what can actually run. A cancelled or finished schedule is
-      // history, and mirroring it would put a row in front of the executor
-      // that it has to re-derive its way out of on every tick.
-      if (s.cancelled || !s.active) {
-        results.push({ id: String(id), skipped: "not active" });
-        await noteSkip(id, "not active");
-        continue;
-      }
-      if (s.expiresAt !== 0n && s.expiresAt * 1000n < BigInt(Date.now())) {
-        results.push({ id: String(id), skipped: "expired" });
-        await noteSkip(id, "expired");
-        continue;
-      }
-      if (!CNGN_RAILS_ENABLED && s.payoutType !== PAYOUT_DIRECT) {
-        // The same refusal execute-due-runs makes. Mirroring it would only
-        // create a row that is skipped every minute from now on.
-        results.push({ id: String(id), skipped: "cngn_rails_disabled" });
-        await noteSkip(id, "cngn_rails_disabled");
-        continue;
-      }
-      if (Number(s.interval) < MIN_INTERVAL) {
-        results.push({ id: String(id), skipped: `interval ${s.interval}s below the ${MIN_INTERVAL}s floor` });
-        await noteSkip(id, `interval ${s.interval}s below the ${MIN_INTERVAL}s floor`);
-        continue;
-      }
-
-      // Too small to pay for its own gas, too large for the backend cap, or
-      // in an asset we cannot scale: the cron refuses each of these, so a
-      // mirrored row would only collect a failed run every backoff period.
-      const problem = runAmountProblem(s.token, s.amountIn);
-      if (problem) {
-        results.push({ id: String(id), skipped: problem });
-        await noteSkip(id, problem);
-        continue;
-      }
-
-      const wallet = s.sender.toLowerCase();
-
-      // The sender may be a wallet and nothing else. `auth_user_id` stays
-      // null until somebody opens the app holding it, at which point
-      // `claim_sender` adopts this row rather than making a second one.
-      let senderId: string | undefined;
-      const { data: existing } = await db
-        .from("senders")
-        .select("id")
-        .eq("wallet_address", wallet)
-        .maybeSingle();
-      senderId = existing?.id;
-      if (!senderId) {
-        const { data: made, error: e1 } = await db
-          .from("senders")
-          .insert({ wallet_address: wallet })
-          .select("id")
-          .single();
-        if (e1) throw new Error(`sender: ${e1.message}`);
-        senderId = made.id;
-      }
-
-      // The app's own row, if the sender made this schedule in the app and
-      // its confirm call never arrived (a phone dropping the request after
-      // the signature: seen in MiniPay 2026-11-11). It has the names the
-      // sender typed, so fill it in from the chain rather than making a
-      // second row called "Created on-chain" and leaving it stuck at pending.
-      // It must be this sender's, unconfirmed, and match the chain's terms
-      // exactly; the values written are the chain's, never the row's.
-      const { data: pending } = await db
-        .from("schedules")
-        .select("id, token_address, recipients!inner(wallet_address)")
-        .eq("sender_id", senderId)
-        .is("onchain_id", null)
-        .eq("status", "pending_authorization")
-        .eq("amount_in", String(s.amountIn))
-        .eq("interval_seconds", Number(s.interval))
-        .ilike("recipients.wallet_address", s.destination)
-        .gte("created_at", new Date(Date.now() - 3 * 86_400_000).toISOString())
-        .order("created_at", { ascending: false })
-        .limit(5);
-      const own = (pending ?? []).find((r) => r.token_address.toLowerCase() === s.token.toLowerCase());
-      if (own) {
-        const { data: filled, error: e0 } = await db
-          .from("schedules")
-          .update({
-            onchain_id: String(id),
-            executor_address: CELO.executor,
-            min_rate_e6: String(s.minRateE6),
-            max_runs: Number(s.maxRuns),
-            token_address: s.token,
-            expires_at: s.expiresAt === 0n ? null : new Date(Number(s.expiresAt) * 1000).toISOString(),
-            next_run_at: new Date(Number(s.nextRunAt) * 1000).toISOString(),
-            status: "active",
-          })
-          .eq("id", own.id)
-          .is("onchain_id", null) // a confirm landing meanwhile wins
-          .select("id");
-        if (e0) throw new Error(`schedule: ${e0.message}`);
-        if (filled?.length) {
-          adopted++;
-          results.push({ id: String(id), adopted: true, into: own.id, sender: wallet, to: s.destination });
-          continue;
-        }
-      }
-
-      // A name we can show before anyone has given us one. The sender never
-      // typed a display name, so the address is the only honest label.
-      const short = `${s.destination.slice(0, 6)}…${s.destination.slice(-4)}`;
-      const { data: recipient, error: e2 } = await db
-        .from("recipients")
-        .insert({
-          sender_id: senderId,
-          display_name: short,
-          payout_type: PAYOUT_NAME[s.payoutType] ?? "direct",
-          wallet_address: s.destination,
-        })
-        .select("id")
-        .single();
-      if (e2) throw new Error(`recipient: ${e2.message}`);
-
-      const { error: e3 } = await db.from("schedules").insert({
-        sender_id: senderId,
-        recipient_id: recipient.id,
-        onchain_id: String(id),
-        executor_address: CELO.executor,
-        chain_id: CELO.chainId,
-        amount_in: String(s.amountIn),
-        interval_seconds: Number(s.interval),
-        min_rate_e6: String(s.minRateE6),
-        max_runs: Number(s.maxRuns),
-        token_address: s.token,
-        expires_at: s.expiresAt === 0n ? null : new Date(Number(s.expiresAt) * 1000).toISOString(),
-        next_run_at: new Date(Number(s.nextRunAt) * 1000).toISOString(),
-        status: "active",
-        label: "Created on-chain",
-      });
-      // A duplicate means another invocation got there first, which is the
-      // unique index doing its job rather than a failure.
-      if (e3) throw new Error(`schedule: ${e3.message}`);
-
-      adopted++;
-      results.push({ id: String(id), adopted: true, sender: wallet, to: s.destination });
-    } catch (e) {
-      console.error(`sync-schedules: #${id}`, (e as Error).message);
-      results.push({ id: String(id), error: (e as Error).message.slice(0, 200) });
-    }
+    // The adoption rules (what can run, the app's own pending row, the
+    // skips) live in `_shared/adopt.ts`, shared with the faster paths.
+    const r = await adoptSchedule(db, id, { checkKnown: false });
+    if (r.adopted) adopted++;
+    results.push(r);
   }
+  // Anything adopted that is due now runs now, not at the next tick.
+  if (results.some((r) => dueSoon(r))) await wakeExecutor(db, "sync-schedules");
 
   return json({ scanned: Number(upper) - 1, adopted, results });
 });
-
-type Onchain = {
-  sender: string;
-  interval: bigint;
-  maxRuns: number;
-  destination: string;
-  nextRunAt: bigint;
-  amountIn: bigint;
-  minRateE6: bigint;
-  expiresAt: bigint;
-  payoutType: number;
-  active: boolean;
-  cancelled: boolean;
-  token: string;
-};
 
 const json = (b: unknown, status = 200) =>
   new Response(JSON.stringify(b, null, 2), {

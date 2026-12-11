@@ -33,7 +33,7 @@ function proof(): PaymentProof {
 function fixture(options: { signer?: typeof seller | null; store?: InvoiceStore; request?: RequestStatus; proof?: PaymentProof; timestamp?: bigint;
   chain?: number; code?: `0x${string}`; contractValid?: boolean; sendFailure?: boolean; blockHash?: `0x${string}`; quoteIssue?: string } = {}) {
   const account = options.signer === undefined ? seller : options.signer;
-  const calls = { sign: 0, create: 0, request: 0, quote: 0, send: [] as SendRemittanceInput[], verify: [] as VerifyPaymentInput[], contract: 0 };
+  const calls = { sign: 0, create: 0, register: 0, request: 0, quote: 0, send: [] as SendRemittanceInput[], verify: [] as VerifyPaymentInput[], contract: 0 };
   const pub = { getChainId: async () => options.chain ?? 42220, getCode: async () => options.code,
     readContract: async () => { calls.contract++; return options.contractValid ? "0x1626ba7e" : "0xffffffff"; },
     getBlock: async () => ({ number: 101n, hash: options.blockHash ?? blockHash, timestamp: options.timestamp ?? BigInt(now) }),
@@ -46,6 +46,7 @@ function fixture(options: { signer?: typeof seller | null; store?: InvoiceStore;
   const api = makeInvoices(ctx, { store: options.store,
     requests: { get: async () => { calls.request++; return options.request ?? backend(); },
       create: async () => { calls.create++; return { id: requestId, reference: requestId.replaceAll("-", ""), link: "https://sdk.test/invoice", status: "pending" }; },
+      registerInvoice: async () => { calls.register++; return { invoiceId: "0x", reference: "", requestId }; },
     } as unknown as Requests,
     remittances: {
       quote: async () => { calls.quote++; return { canSend: !options.quoteIssue, grossDebit: 2_506_266n, issues: options.quoteIssue ? [{ code: "run_limits", message: options.quoteIssue }] : [] }; },
@@ -171,6 +172,8 @@ Deno.test("create validates before side effects then binds the returned backend 
   assertEquals(calls.create, 0);
   const invoice = await api.create(input);
   assertEquals([calls.create, calls.request, calls.sign, invoice.message.requestId], [1, 1, 1, requestId]);
+  // Registered, so the payment that settles it names it in events and webhooks.
+  assertEquals(calls.register, 1);
   await api.create({ ...input, requestId });
   assertEquals(calls.create, 1);
 });

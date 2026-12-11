@@ -27,6 +27,10 @@ export type EventRow = {
   final: boolean;
   removed: boolean;
   seq: number;
+  /// Which request and invoice it paid, looked up when queued
+  /// (`_shared/payment-links.ts`). Not columns of `payment_events`.
+  request_id?: string | null;
+  invoice_id?: string | null;
 };
 
 export type WebhookType = "payment.received" | "payment.finalized" | "payment.removed";
@@ -74,6 +78,10 @@ export type WebhookPayload = {
     early?: boolean;
     memo?: string | null;
     memoText?: string | null;
+    /// The payment request this payment answered, if any.
+    requestId: string | null;
+    /// The signed invoice it settled, if one was registered.
+    invoiceId: string | null;
     txHash: string;
     logIndex: number;
     blockNumber: number;
@@ -103,6 +111,8 @@ export function payloadFor(e: EventRow, type: WebhookType, queuedAt: Date): Webh
       ...(run
         ? { amountIn: e.amount_in, runNumber: e.run_number, early: e.early ?? false }
         : { memo: e.memo, memoText: e.memo_text }),
+      requestId: e.request_id ?? null,
+      invoiceId: e.invoice_id ?? null,
       txHash: e.tx_hash,
       logIndex: e.log_index,
       blockNumber: e.block_number,

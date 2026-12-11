@@ -217,7 +217,16 @@ export function makeInvoices(ctx: Ctx, deps: { requests: Requests; remittances: 
       if (input.requestId) return await sign(input);
       const account = ctx.requireAccount();
       const request = await deps.requests.create({ payer: prepared.message.payer, to: account.address, amount: input.amount, token: input.token, runs: 1 });
-      return await sign({ ...input, issuedAt: prepared.message.issuedAt, nonce: prepared.message.nonce, requestId: request.id });
+      const signed = await sign({ ...input, issuedAt: prepared.message.issuedAt, nonce: prepared.message.nonce, requestId: request.id });
+      // So the payment that settles it names it in events and webhooks. Best
+      // effort: the invoice is valid and payable without it.
+      await deps.requests.registerInvoice(signed).catch(() => undefined);
+      return signed;
+    },
+    /** Record a signed invoice with Remesso, so payment events and webhooks carry its id. Idempotent. */
+    async register(invoice: SignedInvoice): Promise<{ invoiceId: Hex; reference: string; requestId: string | null }> {
+      await verify(invoice, { allowExpired: true });
+      return await deps.requests.registerInvoice(invoice);
     },
     verify,
     /** The immutable reservation pins this invoice to one signer/funding route even after an uncertain send. */

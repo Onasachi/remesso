@@ -31,6 +31,8 @@ import {
   v5Events,
 } from "../_shared/events.ts";
 import { bindPolicyPayments } from "../_shared/request-binding.ts";
+import { adoptSchedule, dueSoon, wakeExecutor } from "../_shared/adopt.ts";
+import { CELO } from "../_shared/config.ts";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
@@ -83,8 +85,55 @@ Deno.serve(async () => {
     console.error("index-events: request binding failed", (e as Error).message);
   }
 
-  return json({ head: String(head), finalized: String(finalized.block), results, requestsBound: bound });
+  // Schedules created without the app, mirrored within a minute of their
+  // ScheduleCreated rather than at sync-schedules' next five-minute scan.
+  let adopted: unknown[] = [];
+  try {
+    adopted = await adoptNewSchedules();
+  } catch (e) {
+    console.error("index-events: adopting new schedules failed", (e as Error).message);
+  }
+
+  return json({ head: String(head), finalized: String(finalized.block), results, requestsBound: bound, adopted });
 });
+
+/// How far back a `ScheduleCreated` is looked at for adoption. Older ones are
+/// sync-schedules' to find.
+const ADOPT_WINDOW_MS = 2 * 3_600_000;
+const ADOPT_PER_PASS = 10;
+
+/// Mirror the schedules this executor's recent `ScheduleCreated` events name
+/// that have no row and weren't skipped (`_shared/adopt.ts`), and wake the
+/// executor for any that is due.
+async function adoptNewSchedules() {
+  if (!CELO.executor || CELO.executor.toLowerCase() !== V5.address.toLowerCase()) return [];
+  const since = new Date(Date.now() - ADOPT_WINDOW_MS).toISOString();
+  const { data: created, error } = await db
+    .from("payment_events")
+    .select("ref_id::text")
+    .eq("kind", "schedule_created")
+    .eq("contract", V5.address.toLowerCase())
+    .eq("removed", false)
+    .gt("block_time", since)
+    .order("seq", { ascending: false })
+    .limit(200);
+  if (error) throw new Error(`payment_events: ${error.message}`);
+  const ids = [...new Set(((created ?? []) as unknown as { ref_id: string }[]).map((r) => r.ref_id))];
+  if (!ids.length) return [];
+
+  const [{ data: known }, { data: skipped }] = await Promise.all([
+    db.from("schedules").select("onchain_id::text").ilike("executor_address", CELO.executor).in("onchain_id", ids),
+    db.from("schedule_sync_skips").select("onchain_id::text").eq("executor_address", CELO.executor.toLowerCase())
+      .in("onchain_id", ids).gt("checked_at", new Date(Date.now() - 86_400_000).toISOString()),
+  ]);
+  const done = new Set([...(known ?? []), ...(skipped ?? [])].map((r) => String((r as { onchain_id: string }).onchain_id)));
+  const todo = ids.filter((id) => !done.has(id)).slice(0, ADOPT_PER_PASS);
+
+  const out = [];
+  for (const id of todo) out.push(await adoptSchedule(db, BigInt(id)));
+  if (out.some((r) => dueSoon(r))) await wakeExecutor(db, "index-events");
+  return out;
+}
 
 async function indexSource(src: Source, head: bigint, finalized: Head) {
   let reads = 0, recorded = 0;

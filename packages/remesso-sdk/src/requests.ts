@@ -19,6 +19,8 @@ export type RequestStatus = {
   id: string;
   /** The id without dashes: what a policy payment carries in its memo to answer it. */
   reference: string;
+  /** The invoice registered for this request, if any. */
+  invoiceId?: Hex | null;
   status: RequestState;
   /** The wallet asked to pay. */
   payer: Address;
@@ -34,6 +36,9 @@ export type RequestStatus = {
     reason: string | null;
   };
 };
+
+/** What `answer` and `notify` say about the payment: `sending` means due now and the executor was woken. */
+export type SendState = "sending" | "scheduled" | "completed" | "not_runnable";
 
 export type RequestSummary = {
   id: string;
@@ -115,13 +120,13 @@ export function makeRequests(ctx: Ctx, deps: { pay(input: PayInput): Promise<Pay
       const until = Date.now() + (opts.waitMs ?? 90_000);
       for (let wait = 3_000; ; wait = Math.min(wait * 2, 15_000)) {
         try {
-          const out = await call<{ ok: boolean; status: RequestState; signed: unknown }>({
+          const out = await call<{ ok: boolean; status: RequestState; signed: unknown; payment?: SendState }>({
             action: "answer",
             id: uuid(id),
             schedule: String(scheduleId),
             ...(contract ? { contract: checksum(contract) } : {}),
           });
-          return { status: out.status, signed: out.signed };
+          return { status: out.status, signed: out.signed, ...(out.payment ? { payment: out.payment } : {}) };
         } catch (e) {
           const unseen = e instanceof RemessoError && e.code === "conflict" && /hasn't been seen on-chain yet/.test(e.message);
           const serverError = e instanceof RemessoError && e.code === "http" && Number(e.details?.status) >= 500;
@@ -129,6 +134,31 @@ export function makeRequests(ctx: Ctx, deps: { pay(input: PayInput): Promise<Pay
           await new Promise((res) => setTimeout(res, wait));
         }
       }
+    },
+
+    /// Tell Remesso about a schedule you just created on the contract, so a
+    /// payment due now is sent within seconds instead of at the next scan.
+    /// Safe to repeat. Retries while the backend's node hasn't seen it yet.
+    async notify(scheduleId: bigint | number | string, opts: { waitMs?: number } = {}): Promise<{ payment: SendState; reason?: string }> {
+      const until = Date.now() + (opts.waitMs ?? 30_000);
+      for (let wait = 2_000; ; wait = Math.min(wait * 2, 8_000)) {
+        try {
+          const out = await call<{ ok: boolean; payment: SendState; reason?: string }>({ action: "notify", schedule: String(scheduleId) });
+          return { payment: out.payment, ...(out.reason ? { reason: out.reason } : {}) };
+        } catch (e) {
+          const unseen = e instanceof RemessoError && e.code === "not_found";
+          const serverError = e instanceof RemessoError && e.code === "http" && Number(e.details?.status) >= 500;
+          if (!(unseen || serverError) || Date.now() + wait > until) throw e;
+          await new Promise((res) => setTimeout(res, wait));
+        }
+      }
+    },
+
+    /// Record a signed invoice with Remesso, so the payment that settles it
+    /// names it (`invoiceId`) in payment events and webhooks. Idempotent.
+    async registerInvoice(invoice: unknown): Promise<{ invoiceId: Hex; reference: string; requestId: string | null }> {
+      const out = await call<{ ok: boolean; invoiceId: Hex; reference: string; requestId: string | null }>({ action: "invoice", invoice });
+      return { invoiceId: out.invoiceId, reference: out.reference, requestId: out.requestId };
     },
 
     /// Turn a request down, for everyone: signed by the wallet it was sent
