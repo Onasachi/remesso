@@ -1865,6 +1865,8 @@ Amounts and ids are strings, because an 18-decimal amount doesn't fit in a JavaS
 | `amount` | string or null | Base units after the fee: what the recipient received. |
 | `amountIn` | string or null | For a run, base units before the fee: what left the payer. |
 | `memo`, `memoText` | string or null | A policy payment's 32-byte memo, and the same as text when it is plain text. A request's reference travels here. |
+| `requestId` | string or null | The payment request this payment answered, if any. |
+| `invoiceId` | string or null | The registered invoice it settled, if any. |
 | `runNumber` | number or null | Which payment of the schedule this run was, from 1. |
 | `early` | boolean or null | For a run, whether a trigger brought it forward. |
 | `details` | object | Facts specific to the kind (below). |
@@ -4291,6 +4293,8 @@ Amounts are base units as strings, after Remesso's fee: what the recipient recei
 | `early` | boolean | schedule payments | Whether a trigger brought this payment forward. |
 | `memo` | string or null | policy payments | The 32-byte memo, as hex. |
 | `memoText` | string or null | policy payments | The memo as text, when it is plain text. A payment request's reference arrives here. |
+| `requestId` | string or null | all | The payment request this payment answered: the one bound to the schedule, or to the policy payment's transaction. |
+| `invoiceId` | string or null | all | The signed invoice it settled, if one was registered (`invoices.create` registers it; `invoices.register` for others). |
 | `txHash` | string | all | The transaction. |
 | `logIndex` | number | all | The log inside it. `txHash` and `logIndex` together identify the payment. |
 | `blockNumber` | number | all | The block it was mined in. |
@@ -4318,6 +4322,8 @@ A schedule payment, just seen:
     "amountIn": "1002507",
     "runNumber": 1,
     "early": false,
+    "requestId": "907ba137-8bd0-43c0-9f73-e71aee2052f5",
+    "invoiceId": null,
     "txHash": "0xbbb4e6f9c90474e18f9ce1c6b99885c5d6579ae2d1a0765352af228ccadf6041",
     "logIndex": 8,
     "blockNumber": 81036705,
@@ -4347,6 +4353,8 @@ An agent payment, now final. It carries a payment request's reference in its mem
     "amount": "20000",
     "memo": "0x3533613862613131336466633436653539613432363431353830386438613634",
     "memoText": "53a8ba113dfc46e59a426415808d8a64",
+    "requestId": "53a8ba11-3dfc-46e5-9a42-6415808d8a64",
+    "invoiceId": null,
     "txHash": "0xa30259d8bc0fb86ae3aed765aff8efe2dbb7e652eec5fc0bb5817c51e800281d",
     "logIndex": 400,
     "blockNumber": 81036939,
@@ -4375,6 +4383,8 @@ A payment a reorg undid. The fields describe the payment as you were told about 
     "amountIn": "1002507",
     "runNumber": 1,
     "early": false,
+    "requestId": null,
+    "invoiceId": null,
     "txHash": "0xbbb4e6f9c90474e18f9ce1c6b99885c5d6579ae2d1a0765352af228ccadf6041",
     "logIndex": 8,
     "blockNumber": 81036705,
@@ -4878,7 +4888,9 @@ curl -X POST https://engaboljiqudghvzmebq.supabase.co/functions/v1/request-payme
   -d '{"action":"answer","id":"50a5be6a-079f-43fe-9804-0925179fd5f0","schedule":"5"}'
 ```
 
-It answers `{ "ok": true, "id": "...", "status": "accepted", "signed": { ... } }`. `contract` is optional and defaults to the executor.
+It answers `{ "ok": true, "id": "...", "status": "accepted", "signed": { ... }, "payment": "sending" }`. `contract` is optional and defaults to the executor.
+
+`payment` says what happens next. `sending` means the schedule is due now: Remesso has picked it up and the payment lands within seconds. `scheduled` means it is due later, `completed` that every payment was made, and `not_runnable` comes with a `reason`, such as an amount under the minimum.
 
 The schedule answers the request only if:
 
@@ -4888,6 +4900,30 @@ The schedule answers the request only if:
 - it answers no other request.
 
 Otherwise the answer is refused with `409` and says which rule failed. A schedule only seconds old can be refused with `409`, `that schedule hasn't been seen on-chain yet; try again in a minute`. Try again a few seconds later. Answering again with the schedule that already answers the request returns the first answer, so a retry is safe.
+
+### Report a schedule you created
+
+A schedule created on the contract without a request is found by Remesso's scan within a minute. To have a payment that is due now sent within seconds, report it right after `createSchedule` lands:
+
+```bash
+curl -X POST https://engaboljiqudghvzmebq.supabase.co/functions/v1/request-payment \
+  -H 'content-type: application/json' \
+  -d '{"action":"notify","schedule":"14"}'
+```
+
+It answers `{ "ok": true, "schedule": "14", "payment": "sending" }`, with `payment` as for `answer`. A `404` means the backend's node hasn't seen the schedule yet: try again a few seconds later. Reporting a schedule twice is safe. Nothing is taken on trust: the schedule is read from the chain, and the contract still decides what is paid.
+
+### Register a signed invoice
+
+So the payment that settles an invoice names it (`invoiceId`) in payment events and webhooks, register the signed invoice. `invoices.create` in the SDK does this for you.
+
+```bash
+curl -X POST https://engaboljiqudghvzmebq.supabase.co/functions/v1/request-payment \
+  -H 'content-type: application/json' \
+  -d '{"action":"invoice","invoice":{"version":1,"domain":{...},"message":{...},"signature":"0x..."}}'
+```
+
+It answers `{ "ok": true, "invoiceId": "0x...", "reference": "...", "requestId": "..." }`. Only the recipient's signature is checked: nobody else can attach an invoice to their request. An invoice for a request must match the request's payer, recipient, token and amount, one payment only. Registering again returns the same answer, and a second invoice for the same request is refused with `409`.
 
 ### Decline a request
 
@@ -4954,6 +4990,8 @@ curl 'https://engaboljiqudghvzmebq.supabase.co/functions/v1/payment-events?addre
       "amountIn": "1002507",
       "memo": null,
       "memoText": null,
+      "requestId": null,
+      "invoiceId": null,
       "runNumber": 1,
       "early": false,
       "details": { "nextRunAt": "1793542263" },

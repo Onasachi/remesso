@@ -163,6 +163,8 @@ Amounts are base units as strings, after Remesso's fee: what the recipient recei
 | `early` | boolean | schedule payments | Whether a trigger brought this payment forward. |
 | `memo` | string or null | policy payments | The 32-byte memo, as hex. |
 | `memoText` | string or null | policy payments | The memo as text, when it is plain text. A payment request's reference arrives here. |
+| `requestId` | string or null | all | The payment request this payment answered: the one bound to the schedule, or to the policy payment's transaction. |
+| `invoiceId` | string or null | all | The signed invoice it settled, if one was registered (`invoices.create` registers it; `invoices.register` for others). |
 | `txHash` | string | all | The transaction. |
 | `logIndex` | number | all | The log inside it. `txHash` and `logIndex` together identify the payment. |
 | `blockNumber` | number | all | The block it was mined in. |
@@ -190,6 +192,8 @@ A schedule payment, just seen:
     "amountIn": "1002507",
     "runNumber": 1,
     "early": false,
+    "requestId": "907ba137-8bd0-43c0-9f73-e71aee2052f5",
+    "invoiceId": null,
     "txHash": "0xbbb4e6f9c90474e18f9ce1c6b99885c5d6579ae2d1a0765352af228ccadf6041",
     "logIndex": 8,
     "blockNumber": 81036705,
@@ -219,6 +223,8 @@ An agent payment, now final. It carries a payment request's reference in its mem
     "amount": "20000",
     "memo": "0x3533613862613131336466633436653539613432363431353830386438613634",
     "memoText": "53a8ba113dfc46e59a426415808d8a64",
+    "requestId": "53a8ba11-3dfc-46e5-9a42-6415808d8a64",
+    "invoiceId": null,
     "txHash": "0xa30259d8bc0fb86ae3aed765aff8efe2dbb7e652eec5fc0bb5817c51e800281d",
     "logIndex": 400,
     "blockNumber": 81036939,
@@ -247,6 +253,8 @@ A payment a reorg undid. The fields describe the payment as you were told about 
     "amountIn": "1002507",
     "runNumber": 1,
     "early": false,
+    "requestId": null,
+    "invoiceId": null,
     "txHash": "0xbbb4e6f9c90474e18f9ce1c6b99885c5d6579ae2d1a0765352af228ccadf6041",
     "logIndex": 8,
     "blockNumber": 81036705,

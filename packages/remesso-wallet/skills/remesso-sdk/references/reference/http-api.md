@@ -138,7 +138,9 @@ curl -X POST https://engaboljiqudghvzmebq.supabase.co/functions/v1/request-payme
   -d '{"action":"answer","id":"50a5be6a-079f-43fe-9804-0925179fd5f0","schedule":"5"}'
 ```
 
-It answers `{ "ok": true, "id": "...", "status": "accepted", "signed": { ... } }`. `contract` is optional and defaults to the executor.
+It answers `{ "ok": true, "id": "...", "status": "accepted", "signed": { ... }, "payment": "sending" }`. `contract` is optional and defaults to the executor.
+
+`payment` says what happens next. `sending` means the schedule is due now: Remesso has picked it up and the payment lands within seconds. `scheduled` means it is due later, `completed` that every payment was made, and `not_runnable` comes with a `reason`, such as an amount under the minimum.
 
 The schedule answers the request only if:
 
@@ -148,6 +150,30 @@ The schedule answers the request only if:
 - it answers no other request.
 
 Otherwise the answer is refused with `409` and says which rule failed. A schedule only seconds old can be refused with `409`, `that schedule hasn't been seen on-chain yet; try again in a minute`. Try again a few seconds later. Answering again with the schedule that already answers the request returns the first answer, so a retry is safe.
+
+### Report a schedule you created
+
+A schedule created on the contract without a request is found by Remesso's scan within a minute. To have a payment that is due now sent within seconds, report it right after `createSchedule` lands:
+
+```bash
+curl -X POST https://engaboljiqudghvzmebq.supabase.co/functions/v1/request-payment \
+  -H 'content-type: application/json' \
+  -d '{"action":"notify","schedule":"14"}'
+```
+
+It answers `{ "ok": true, "schedule": "14", "payment": "sending" }`, with `payment` as for `answer`. A `404` means the backend's node hasn't seen the schedule yet: try again a few seconds later. Reporting a schedule twice is safe. Nothing is taken on trust: the schedule is read from the chain, and the contract still decides what is paid.
+
+### Register a signed invoice
+
+So the payment that settles an invoice names it (`invoiceId`) in payment events and webhooks, register the signed invoice. `invoices.create` in the SDK does this for you.
+
+```bash
+curl -X POST https://engaboljiqudghvzmebq.supabase.co/functions/v1/request-payment \
+  -H 'content-type: application/json' \
+  -d '{"action":"invoice","invoice":{"version":1,"domain":{...},"message":{...},"signature":"0x..."}}'
+```
+
+It answers `{ "ok": true, "invoiceId": "0x...", "reference": "...", "requestId": "..." }`. Only the recipient's signature is checked: nobody else can attach an invoice to their request. An invoice for a request must match the request's payer, recipient, token and amount, one payment only. Registering again returns the same answer, and a second invoice for the same request is refused with `409`.
 
 ### Decline a request
 
@@ -214,6 +240,8 @@ curl 'https://engaboljiqudghvzmebq.supabase.co/functions/v1/payment-events?addre
       "amountIn": "1002507",
       "memo": null,
       "memoText": null,
+      "requestId": null,
+      "invoiceId": null,
       "runNumber": 1,
       "early": false,
       "details": { "nextRunAt": "1793542263" },

@@ -4,6 +4,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2";
 import { signedHeaders } from "../_shared/standard-webhooks.ts";
 import { type EventRow, nextAttempt, payloadFor, plan, type WebhookType } from "./plan.ts";
+import { linksFor } from "../_shared/payment-links.ts";
 
 export type Send = (url: string, headers: Record<string, string>, body: string) => Promise<{ status: number }>;
 
@@ -58,6 +59,15 @@ async function queueOne(db: SupabaseClient, s: { id: string; address: string; cu
   if (error) throw new Error(`payment_events: ${error.message}`);
   const events = (data ?? []) as unknown as EventRow[];
   if (!events.length) return 0;
+
+  // The request and invoice each one paid, fixed into the payload with the
+  // rest. A failed lookup throws: the pass retries this subscription next
+  // minute rather than sending a payload that leaves them out for good.
+  const links = await linksFor(db, events as never);
+  events.forEach((e, i) => {
+    e.request_id = links[i].requestId;
+    e.invoice_id = links[i].invoiceId;
+  });
 
   // A removal is only news to a subscription that heard about the event.
   const removed = events.filter((e) => e.removed);

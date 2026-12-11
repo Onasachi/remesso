@@ -28,6 +28,10 @@ export type PaymentEvent = {
   amountIn: string | null;
   memo: Hex | null;
   memoText: string | null;
+  /** The payment request this payment answered, if any (servers since 2026-12-11). */
+  requestId?: string | null;
+  /** The registered invoice it settled, if any (`invoices.register`). */
+  invoiceId?: Hex | null;
   runNumber: number | null;
   early: boolean | null;
   details: Record<string, unknown> | null;

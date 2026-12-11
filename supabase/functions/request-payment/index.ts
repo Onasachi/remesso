@@ -27,12 +27,20 @@
 /// The payer can answer too: `action: "decline"` with their own EIP-712
 /// signature turns a request down for everyone (see `_shared/request-decline.ts`).
 /// Hiding one in the app is per session and changes nothing here.
+///
+/// Speed (2026-12-11): a schedule that answers a request (`answer`), or that an
+/// integrator reports after creating it (`notify`), is mirrored at once and
+/// the executor woken, so a payment due now is sent within seconds. Before,
+/// it waited for `sync-schedules`, up to five minutes (`_shared/adopt.ts`).
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getAddress, parseAbi } from "npm:viem@2";
 import { publicClient } from "../_shared/celo.ts";
 import { DIRECT_TOKENS } from "../_shared/config.ts";
 import { ALLOWANCE, V5 } from "../_shared/deployments.ts";
 import { answerWithSchedule } from "../_shared/request-binding.ts";
+import { type Adopted, adoptWhenSeen, dueSoon, wakeExecutor } from "../_shared/adopt.ts";
+import { CELO } from "../_shared/config.ts";
+import { checkInvoice, verifyInvoice } from "../_shared/invoice.ts";
 import {
   checkDecline,
   DECLINE_DOMAIN,
@@ -146,6 +154,29 @@ Deno.serve(async (req) => {
           "A policy payment answers by carrying the request's reference in its memo instead.",
         method: "POST",
         input: { action: "answer", id: "the request id", schedule: "the on-chain schedule id", contract: `optional, default ${V5.address}` },
+        returns: {
+          payment: "sending (due now: the executor was woken and pays within seconds) | scheduled (due later) | not_runnable (with reason)",
+        },
+      },
+      invoice: {
+        description:
+          "Register a signed remesso-sdk invoice, so the payment that settles it carries its id (invoiceId) in " +
+          "payment events and webhooks. Only the recipient's signature is needed; registering twice is the same answer.",
+        method: "POST",
+        input: { action: "invoice", invoice: "the signed invoice: { version, domain, message, signature }" },
+        returns: { invoiceId: "the invoice's EIP-712 hash", reference: "what a policy payment carries as its memo", requestId: "or null" },
+      },
+      notify: {
+        description:
+          "Report a V5 schedule you just created, so a payment due now is sent within seconds instead of at the next " +
+          "five-minute scan. Call it right after createSchedule lands. Free, and safe to repeat: it reads the schedule " +
+          "from the chain and can't change what the sender signed.",
+        method: "POST",
+        input: { action: "notify", schedule: "the on-chain schedule id" },
+        returns: {
+          payment: "sending | scheduled | completed | not_runnable (with reason)",
+          note: "404 means this node hasn't seen the schedule yet: retry in a few seconds",
+        },
       },
     });
   }
@@ -162,8 +193,10 @@ Deno.serve(async (req) => {
   if (body.action === "list") return await list(body);
   if (body.action === "status") return await status(body);
   if (body.action === "answer") return await answer(body);
+  if (body.action === "notify") return await notify(body);
+  if (body.action === "invoice") return await registerInvoice(body);
   if (body.action != null && body.action !== "request") {
-    return json({ error: "action must be list, status, answer or decline, or left out to make a request" }, 400);
+    return json({ error: "action must be list, status, answer, notify, invoice or decline, or left out to make a request" }, 400);
   }
 
   const payer = String(body.payer ?? "");
@@ -427,9 +460,12 @@ async function status(body: Record<string, unknown>) {
     };
   }
 
+  const { data: inv } = await db.from("payment_invoices").select("id").eq("request_id", String(row.id)).maybeSingle();
+
   return json({
     id: row.id,
     reference: row.reference,
+    invoiceId: inv?.id ?? null,
     status: expired ? "expired" : row.status,
     // Who was asked: a paying agent checks this is its own human's wallet.
     payer: String(row.payer_address).toLowerCase(),
@@ -476,11 +512,130 @@ async function answer(body: Record<string, unknown>) {
   try {
     const r = await answerWithSchedule(db, id, contract, schedule);
     if (!r.ok) return json({ error: r.reason }, r.code);
-    return json({ ok: true, id, status: r.status, signed: r.terms });
+    // The schedule answering is the one to pay, so mirror it and wake the
+    // executor now. Only the executor's own contract can be run from here.
+    const payment = contract.toLowerCase() === CELO.executor.toLowerCase()
+      ? await sendSoon(BigInt(schedule), `answer ${id}`)
+      : null;
+    return json({ ok: true, id, status: r.status, signed: r.terms, ...(payment ?? {}) });
   } catch (e) {
     console.error("request-payment: answer failed", (e as Error).message);
     return json({ error: "could not record the answer" }, 500);
   }
+}
+
+/// Record a signed invoice, so payments that settle it can name it. The
+/// recipient's signature is the authority: nobody else can attach an invoice
+/// to their request or their payments. With a request, the request must be
+/// the recipient's and ask for exactly the invoice's terms, once.
+async function registerInvoice(body: Record<string, unknown>) {
+  const c = checkInvoice(body.invoice);
+  if (!c.ok) return json({ error: c.error }, 400);
+  const inv = c.invoice;
+  if (!(await verifyInvoice(c))) return json({ error: "the invoice signature does not belong to its recipient" }, 401);
+
+  if (inv.requestId) {
+    const { data: r, error } = await db
+      .from("payment_requests")
+      .select("id, payer_address, to_address, amount, token_symbol, interval_seconds, max_runs")
+      .eq("id", inv.requestId)
+      .maybeSingle();
+    if (error) return json({ error: "could not read the request" }, 500);
+    if (!r) return json({ error: "the invoice names a request that doesn't exist" }, 404);
+    const token = DIRECT_TOKENS.find((t) => t.symbol === r.token_symbol);
+    const units = token && r.amount ? decimalUnits(String(r.amount), token.decimals) : null;
+    const same = r.to_address.toLowerCase() === inv.recipient && r.payer_address.toLowerCase() === inv.payer &&
+      token?.address.toLowerCase() === inv.token && units === inv.amount &&
+      r.interval_seconds == null && (r.max_runs == null || r.max_runs === 1);
+    if (!same) return json({ error: "the request differs from the invoice's payer, recipient, token, amount or one-off terms" }, 409);
+  }
+
+  const row = {
+    id: inv.id,
+    request_id: inv.requestId,
+    issuer: inv.issuer,
+    payer: inv.payer,
+    recipient: inv.recipient,
+    token: inv.token,
+    amount: inv.amount,
+    issued_at: new Date(inv.issuedAt * 1000).toISOString(),
+    expires_at: new Date(inv.expiresAt * 1000).toISOString(),
+  };
+  const { error } = await db.from("payment_invoices").insert(row);
+  if (error && error.code !== "23505") {
+    console.error("request-payment: invoice insert failed", error.message);
+    return json({ error: "could not record the invoice" }, 500);
+  }
+  if (error) {
+    // Already there: the same invoice is the same answer; another invoice
+    // for the same request is a conflict.
+    const { data: existing } = await db.from("payment_invoices").select("id").eq("id", inv.id).maybeSingle();
+    if (!existing) return json({ error: "another invoice is already registered for this request" }, 409);
+  }
+  return json({ ok: true, invoiceId: inv.id, reference: inv.reference, requestId: inv.requestId }, error ? 200 : 201);
+}
+
+/// "1.5" in base units of a token with `decimals`, or null if it has more.
+function decimalUnits(amount: string, decimals: number): string | null {
+  const m = /^(\d+)(?:\.(\d+))?$/.exec(amount.trim());
+  if (!m) return null;
+  const frac = (m[2] ?? "").replace(/0+$/, "");
+  if (frac.length > decimals) return null;
+  return (BigInt(m[1]) * 10n ** BigInt(decimals) + BigInt((frac + "0".repeat(decimals)).slice(0, decimals) || "0")).toString();
+}
+
+/// An integrator reporting a schedule it just created. Nothing here is taken
+/// on trust: the schedule is read from the chain, and a row only lets the
+/// executor find what the contract will run anyway. Unauthenticated, and needs
+/// no limit beyond that: each newly adopted schedule took an on-chain
+/// `createSchedule` to make, and a known one costs one indexed read.
+async function notify(body: Record<string, unknown>) {
+  const schedule = String(body.schedule ?? "");
+  if (!/^\d{1,78}$/.test(schedule) || BigInt(schedule) === 0n) return json({ error: "schedule must be an on-chain schedule id" }, 400);
+  if (body.contract != null && String(body.contract).toLowerCase() !== CELO.executor.toLowerCase()) {
+    return json({ error: `only schedules on ${CELO.executor} are run by Remesso's executor` }, 400);
+  }
+  const r = await sendSoon(BigInt(schedule), `notify #${schedule}`);
+  if (r.payment === "unseen") {
+    return json({ error: "this node hasn't seen that schedule yet: retry in a few seconds", schedule }, 404);
+  }
+  if (r.payment === "error") return json({ error: "could not read the schedule", schedule }, 502);
+  return json({ ok: true, schedule, ...r });
+}
+
+/// Mirror a schedule now and, if it is due, wake the executor so it is paid
+/// within seconds. What the caller is told: `sending` (due now), `scheduled`
+/// (mirrored, due later, or already known and waiting), `completed` (every
+/// payment made), or `not_runnable`.
+async function sendSoon(id: bigint, why: string): Promise<{ payment: string; reason?: string; nextRunAt?: string }> {
+  const a: Adopted = await adoptWhenSeen(db, id);
+  if (a.unseen) return { payment: "unseen" };
+  if (a.error) return { payment: "error" };
+  if (a.skipped) return { payment: "not_runnable", reason: a.skipped };
+  if (a.known) {
+    // Mirrored already (the app's confirm, an earlier notify, index-events).
+    // Wake anyway when it is due and unpaid: an answer that arrives first is
+    // the moment the payer is waiting for it.
+    const { data } = await db
+      .from("schedules")
+      .select("next_run_at, status")
+      .ilike("executor_address", CELO.executor)
+      .eq("onchain_id", String(id))
+      .maybeSingle();
+    const due = data?.status === "active" && data.next_run_at && Date.parse(data.next_run_at) <= Date.now() + 60_000;
+    if (due) {
+      await wakeExecutor(db, why);
+      return { payment: "sending" };
+    }
+    if (data?.status === "active") return { payment: "scheduled" };
+    if (data?.status === "completed") return { payment: "completed" };
+    return { payment: "not_runnable", reason: `schedule is ${data?.status ?? "unknown"}` };
+  }
+  if (dueSoon(a)) {
+    await wakeExecutor(db, why);
+    return { payment: "sending" };
+  }
+  return { payment: "scheduled", nextRunAt: a.nextRunAt };
 }
 
 const json = (b: unknown, status = 200) =>
