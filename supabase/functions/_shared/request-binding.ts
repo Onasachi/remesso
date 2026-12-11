@@ -21,7 +21,8 @@ import { V5 } from "./deployments.ts";
 
 export type RequestRow = {
   id: string;
-  payer_address: string;
+  /// Null for a request shared by link alone (2026-12-11): any wallet may pay it.
+  payer_address: string | null;
   to_address: string;
   amount: string | null;
   token_symbol: string | null;
@@ -64,7 +65,9 @@ export function toUnits(amount: string, decimals: number): bigint | null {
 }
 
 export function judge(r: RequestRow, e: Evidence): Judgement {
-  if (e.from.toLowerCase() !== r.payer_address.toLowerCase()) {
+  // A request with no payer named was shared by link: whoever pays it
+  // answers it. Every other rule still holds.
+  if (r.payer_address && e.from.toLowerCase() !== r.payer_address.toLowerCase()) {
     return { ok: false, reason: "it isn't from the wallet the request was sent to" };
   }
   if (e.to.toLowerCase() !== r.to_address.toLowerCase()) {

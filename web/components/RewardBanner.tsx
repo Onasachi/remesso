@@ -115,7 +115,7 @@ export function RewardBanner() {
         )}
 
         <ol className="mt-4 grid gap-2 text-[14px] text-ink-2">
-          <li>1. Send any amount to someone else, once or on a schedule.</li>
+          <li>1. Pay any amount to someone else.</li>
           <li>2. {amount} lands in the wallet you paid from, {REWARD_WAIT} after the payment goes through.</li>
         </ol>
 
@@ -132,7 +132,7 @@ export function RewardBanner() {
               Verify with Self
             </button>
           ) : (
-            <Link href="/schedules/new" className="btn-primary w-full" onClick={() => setOpen(false)}>
+            <Link href="/pay" className="btn-primary w-full" onClick={() => setOpen(false)}>
               Send a payment
             </Link>
           )}

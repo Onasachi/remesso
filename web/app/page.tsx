@@ -3,20 +3,20 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useAccount } from "wagmi";
+import { useQuery } from "@tanstack/react-query";
 import { useAllowedDirectTokens, useBalances, useIsMiniPay, useMiniPayState, useSchedules } from "@/lib/hooks";
+import { myRequests, type MyRequest } from "@/lib/requests";
 import { recipientLabel } from "@/lib/identity";
-import { formatUnits, intervalLabel, relativeTime } from "@/lib/format";
-import { SchedulePill } from "@/components/StatusPill";
+import { formatUnits, intervalLabel } from "@/lib/format";
+import { Pill } from "@/components/StatusPill";
 import { IdentityCard } from "@/components/IdentityCard";
 import { RewardBanner } from "@/components/RewardBanner";
 import { PaymentRequests } from "@/components/PaymentRequests";
-import { Notices } from "@/components/Notices";
 import { Icon } from "@/components/Icon";
 import { Mark } from "@/components/Mark";
 import { ConnectButton } from "@/components/ConnectButton";
 import { ripioRampUrl } from "@/lib/ripio";
 import { TEXTILE_NAIRA_WITHDRAW, TEXTILE_SWAP_TO_CNGN } from "@/lib/textile";
-import { ReapproveButton, useApprovalCover } from "@/components/Reapprove";
 import { ActionBar, Amount, CopyValue, MINIPAY_DEPOSIT_URL, Skeleton } from "@/components/ui";
 import { CNGN, isConfigured, NAIRA_PAYOUTS_ENABLED, tokenFor, USDT, type TokenInfo } from "@/lib/config";
 import { flagOf, REGIONS, regionOf, type Region } from "@/lib/regions";
@@ -139,12 +139,18 @@ export default function SchedulesPage() {
         })()}
       </section>
 
-      <ApprovalStrip token={token} />
+      {/* What Remesso does since 2026-12-11: ask to be paid, and pay, once.
+          Nothing runs on its own (MiniPay declined automated payments). */}
+      <div className="mt-4 grid grid-cols-3 gap-2">
+        <ActionTile href="/request/new" icon="request_quote" label="Request" />
+        <ActionTile href="/request/new?kind=invoice" icon="receipt_long" label="Invoice" />
+        <ActionTile href="/pay" icon="send" label="Pay" />
+      </div>
       {/* Naira into a Nigerian bank account, once, through Paycrest. In
           MiniPay too: the recipient is a bank account, so nothing about it
           breaks MiniPay's no-address rules. */}
       {NAIRA_PAYOUTS_ENABLED && (
-        <Link href="/naira" className="well-btn mt-3 w-full">
+        <Link href="/naira" className="well-btn mt-2 w-full">
           <Icon name="account_balance" size={18} />
           Send to a Nigerian bank
         </Link>
@@ -163,28 +169,21 @@ export default function SchedulesPage() {
         <IdentityCard />
       </div>
 
-      {/* Above the schedules: an unanswered request is the only thing on this
-          screen waiting on the sender. Below the balance, because "can I
-          afford this" is the first thing they will ask of it. */}
+      {/* Requests waiting on this wallet: the only thing on this screen that
+          waits on the person. */}
       <PaymentRequests />
 
-      {/* The pre-flight agent's findings about upcoming payments. Allowance
-          problems are left to ApprovalStrip above, so nothing is said twice. */}
-      <Notices kinds={["balance_short", "rate_moved"]} />
+      <MyRequests address={address} />
+
 
       <section className="mt-8">
         <div className="mb-3 flex items-baseline justify-between">
-          <h1 className="font-display text-[26px] text-ink">Schedules</h1>
-          {hasSchedules && (
-            <span className="text-[13px] text-ink-3">
-              {schedules!.filter((s) => s.status === "active").length} active
-            </span>
-          )}
+          <h2 className="font-display text-[22px] text-ink">Payments</h2>
         </div>
 
         {error && (
           <div className="notice-danger mb-3">
-            <p className="font-medium">Couldn&rsquo;t load your schedules</p>
+            <p className="font-medium">Couldn&rsquo;t load your payments</p>
             <p className="mt-0.5">{error.message}</p>
           </div>
         )}
@@ -214,23 +213,19 @@ export default function SchedulesPage() {
       </section>
 
       <ActionBar>
-        <Link href="/schedules/new" className="btn-primary flex-1">
-          <Icon name="add" />
-          {hasSchedules ? "New schedule" : "Set up your first schedule"}
+        <Link href="/pay" className="btn-primary flex-1">
+          <Icon name="send" />
+          Pay someone
+        </Link>
+        <Link href="/request/new" className="btn-soft flex-1">
+          <Icon name="request_quote" />
+          Request
         </Link>
       </ActionBar>
     </div>
   );
 }
 
-/// The allowance, stated against the schedules that depend on it.
-///
-/// Three states, because one sentence cannot cover them honestly:
-///   stuck    an active schedule cannot make even one payment — say so first,
-///            and offer the fix here, since MiniPay has nowhere else to do it
-///   unused   nothing draws on this asset and nothing is approved — one quiet line
-///   covered  the ceiling, under a disclosure: a returning sender came to
-///            check on a payment, not to re-read the security model
 /// Under the tiles when a local currency is selected: buy it and cash it out.
 /// Pesos and reais through Ripio's hosted ramp, cNGN through Textile — both
 /// links, done there from this wallet; Remesso never sees the bank side.
@@ -270,90 +265,13 @@ function LocalActions({ token, address }: { token: TokenInfo; address?: string }
   );
 }
 
-function ApprovalStrip({ token }: { token: TokenInfo }) {
-  const { allowance, active, covers, stuck, low } = useApprovalCover(token);
-  const n = active.length;
-  const subject = n === 1 ? "Your schedule" : `${n} schedules`;
-
-  if (stuck) {
-    return (
-      <div className="notice-warn mt-3">
-        <p className="font-medium">
-          {subject} paid in {token.symbol} can&rsquo;t run
-        </p>
-        <p className="mt-0.5">
-          Remesso can&rsquo;t send any more of your {token.symbol}, so the next payment
-          will be skipped. Allow it again to keep {n === 1 ? "it" : "them"} going.
-        </p>
-        <ReapproveButton token={token} label="Allow payments again" />
-      </div>
-    );
-  }
-
-  // Said with transfers left rather than after the first one is missed.
-  if (low) {
-    return (
-      <div className="notice-info mt-3">
-        <p className="font-medium text-ink">
-          {covers === 1 ? "One more payment" : `${covers} more payments`} covered
-        </p>
-        <p className="mt-0.5">
-          After that, Remesso can&rsquo;t send any more of your {token.symbol} until you
-          allow it. Doing it now means nothing is missed.
-        </p>
-        <ReapproveButton token={token} label="Allow more payments" />
-      </div>
-    );
-  }
-
-  // No live schedule in this token: whatever approval is left over (from a
-  // finished schedule, or one never signed) pays nothing, so it isn't news.
-  // Showing it as "Remesso can move up to 1.00 USDC" read as a sending limit
-  // (MiniPay, 2026-11-11).
-  if (!n) {
-    return (
-      <p className="mt-3 flex min-h-10 items-center gap-2 rounded-xl bg-sand/70 px-3 text-[13px] text-ink-2">
-        <Icon name="event_busy" size={18} className="text-ink-3" />
-        No active schedules paid in {token.symbol}
-      </p>
-    );
-  }
-
-  return (
-    <details className="group mt-3 rounded-xl bg-sand/70">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between px-4 text-[13px] text-ink-2 [&::-webkit-details-marker]:hidden">
-        <span>
-          {n === 1 ? "1 schedule" : `${n} schedules`} paid in {token.symbol}
-          {covers !== undefined && (
-            <span className="text-ink-3">
-              {" "}
-              · {covers} more {covers === 1 ? "payment" : "payments"} covered
-            </span>
-          )}
-        </span>
-        <span className="text-ink-3 transition group-open:rotate-180" aria-hidden>
-          ▾
-        </span>
-      </summary>
-      <p className="px-4 pb-3 text-[13px] leading-relaxed text-ink-2">
-        You approved Remesso to send up to{" "}
-        <span className="font-medium text-ink">
-          {allowance !== undefined ? formatUnits(allowance, token.decimals) : "—"} {token.symbol}
-        </span>{" "}
-        for {n === 1 ? "this schedule" : "these schedules"}, and it can never take more. This isn&rsquo;t a limit
-        on what you can send: a new schedule asks you to approve its own amount. To stop a payment, pause or
-        cancel its schedule.
-      </p>
-    </details>
-  );
-}
-
 function ScheduleCard({ schedule }: { schedule: Schedule }) {
   const recipient = one(schedule.recipients);
   const isBank = recipient?.payout_type === "ngn_bank";
   const name = schedule.label || recipient?.display_name || "Remittance";
   const token = tokenFor(schedule.token_address);
-  const quiet = schedule.status !== "active";
+  const state = paymentState(schedule);
+  const quiet = state.tone !== "working";
 
   return (
     <li>
@@ -367,20 +285,101 @@ function ScheduleCard({ schedule }: { schedule: Schedule }) {
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-3">
             <p className="truncate text-[16px] font-medium text-ink">{name}</p>
-            <SchedulePill status={schedule.status} />
+            <Pill label={state.label} tone={state.tone} />
           </div>
           <p className="mt-1 flex flex-wrap items-baseline gap-x-1.5 text-[13px] text-ink-2">
             <Amount value={formatUnits(schedule.amount_in, token.decimals)} unit={token.symbol} size="sm" />
             <span className="text-ink-3">·</span>
-            <span>{intervalLabel(schedule.interval_seconds).toLowerCase()}</span>
+            <span>{once(schedule) ? new Date(schedule.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : `was ${intervalLabel(schedule.interval_seconds).toLowerCase()}`}</span>
           </p>
           <p className="mt-0.5 truncate text-[13px] text-ink-3">
-            {schedule.status === "active"
-              ? `Next ${relativeTime(schedule.next_run_at)}`
-              : isBank
+            {isBank
                 ? `${recipient?.account_name ?? "Bank account"} · ${recipient?.account_number ?? ""}`
                 : recipientLabel(null, recipient?.wallet_address)}
           </p>
+        </div>
+      </Link>
+    </li>
+  );
+}
+
+/// A payment made once by its payer (`lib/payOnce.ts`): one run, an hour's
+/// interval. Anything else is a recurring schedule from before 2026-12-11.
+function once(s: Schedule): boolean {
+  return Number(s.max_runs) === 1;
+}
+
+/// What a payment's row says to a person. Recurring schedules made before
+/// 2026-12-11 no longer run: Remesso makes no automated payments, so an
+/// "active" one is stopped, and its page offers to cancel it.
+function paymentState(s: Schedule): { label: string; tone: "neutral" | "working" | "good" | "warn" | "bad" } {
+  if (once(s)) {
+    if (s.status === "completed") return { label: "Sent", tone: "good" };
+    if (s.status === "active" || s.status === "pending_authorization") return { label: "Not sent", tone: "warn" };
+    return { label: "Not sent", tone: "neutral" };
+  }
+  if (s.status === "completed") return { label: "Finished", tone: "neutral" };
+  if (s.status === "cancelled") return { label: "Cancelled", tone: "neutral" };
+  return { label: "Stopped", tone: "neutral" };
+}
+
+function ActionTile({ href, icon, label }: { href: string; icon: string; label: string }) {
+  return (
+    <Link href={href} className="tile flex min-h-[76px] flex-col items-center justify-center gap-1.5 px-2 py-3 text-center">
+      <span className="disc h-9 w-9"><Icon name={icon} /></span>
+      <span className="text-[14px] font-medium text-ink">{label}</span>
+    </Link>
+  );
+}
+
+/// What this wallet asked to be paid, newest first: open ones to share again,
+/// answered ones marked. The truth about a payment is on the request's page.
+function MyRequests({ address }: { address?: string }) {
+  const { data } = useQuery({
+    queryKey: ["my-requests", address],
+    enabled: Boolean(address),
+    queryFn: () => myRequests(address!),
+    refetchInterval: 60_000,
+  });
+  if (!data?.length) return null;
+  return (
+    <section className="mt-8">
+      <div className="mb-3 flex items-baseline justify-between">
+        <h2 className="font-display text-[22px] text-ink">Your requests</h2>
+        <span className="text-[13px] text-ink-3">{data.filter((r) => !r.answered && r.status === "pending").length} open</span>
+      </div>
+      <ul className="space-y-2">
+        {data.slice(0, 8).map((r) => <MyRequestRow key={r.id} r={r} />)}
+      </ul>
+    </section>
+  );
+}
+
+function MyRequestRow({ r }: { r: MyRequest }) {
+  const invoice = r.kind === "invoice";
+  const [label, tone]: [string, "neutral" | "working" | "good" | "warn"] = r.answered
+    ? ["Paid", "good"]
+    : r.status === "declined"
+      ? ["Declined", "neutral"]
+      : Date.parse(r.createdAt) < Date.now() - 30 * 86_400_000 || r.status !== "pending"
+        ? ["Closed", "neutral"]
+        : r.dueDate && Date.parse(`${r.dueDate}T23:59:59`) < Date.now()
+          ? ["Overdue", "warn"]
+          : ["Unpaid", "working"];
+  const who = r.payerName || (r.payer ? "Named payer" : "Anyone with the link");
+  return (
+    <li>
+      <Link href={`/r/${r.id}`} className="card flex items-center gap-3 py-3 transition hover:border-ink-3/60">
+        <span className="disc h-9 w-9 shrink-0"><Icon name={invoice ? "receipt_long" : "request_quote"} size={18} /></span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[14px] font-medium text-ink">
+            {invoice ? `Invoice${r.invoiceNumber ? ` ${r.invoiceNumber}` : ""}` : r.note || "Payment request"}
+          </p>
+          <p className="truncate text-[12px] text-ink-3">{who}</p>
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <span className="text-[14px] text-ink">{r.amount} {r.token}</span>
+          <Pill label={label} tone={tone} />
         </div>
       </Link>
     </li>
@@ -406,13 +405,13 @@ function Initial({ name, muted }: { name: string; muted?: boolean }) {
 function EmptyState() {
   return (
     <div className="rounded-[20px] border border-dashed border-line px-5 py-6">
-      <p className="font-display text-[22px] leading-tight text-ink">Nothing set up yet.</p>
-      <p className="mt-1.5 text-[14px] text-ink-2">Set it once. It only does what you signed.</p>
+      <p className="font-display text-[22px] leading-tight text-ink">No payments yet.</p>
+      <p className="mt-1.5 text-[14px] text-ink-2">Ask to be paid, send an invoice, or pay someone. Nothing moves until you sign.</p>
       <ol className="mt-5 grid grid-cols-3 gap-2">
         {[
-          ["person_add", "Pick who"],
-          ["event_repeat", "Amount & rhythm"],
-          ["draw", "Sign once"],
+          ["request_quote", "Ask"],
+          ["share", "Share the link"],
+          ["check_circle", "Get paid"],
         ].map(([icon, label]) => (
           <li key={label} className="flex flex-col items-center gap-2 text-center text-[13px] text-ink">
             <span className="disc h-10 w-10">
@@ -439,17 +438,17 @@ function Landing() {
   return (
     <div className="stagger mt-6">
       <h1 className="font-display text-[40px] leading-[1.02] text-ink">
-        Send money home,
+        Get paid,
         <br />
-        <span className="text-clay">on a schedule.</span>
+        <span className="text-clay">and pay, in stablecoins.</span>
       </h1>
       <p className="mt-4 max-w-sm text-[16px] leading-relaxed text-ink-2">
-        Set it once in your wallet. It runs every week or month on its own.
+        Send a request or an invoice as a link. Pay one in a tap, from your own wallet.
       </p>
 
       <div className="mt-7 grid grid-cols-2 gap-2">
-        <Feature icon="shield_lock" title="You stay in control" body="Only what you signed moves." />
-        <Feature icon="pause_circle" title="Stop any time" body="Pause or cancel. No forms." />
+        <Feature icon="receipt_long" title="Requests and invoices" body="Share a link. See when it’s paid." />
+        <Feature icon="shield_lock" title="You sign every payment" body="Nothing moves on its own." />
       </div>
 
       <div className="mt-2 rounded-2xl border border-line/70 bg-surface">
@@ -474,7 +473,7 @@ function Landing() {
           </span>
           <span className="min-w-0 flex-1">
             <span className="block text-[14px] font-medium text-ink">Use Remesso in Claude</span>
-            <span className="block text-[12px] leading-snug text-ink-2">Ask Claude to send money or set up a monthly payment.</span>
+            <span className="block text-[12px] leading-snug text-ink-2">Ask Claude to send money or ask to be paid.</span>
           </span>
           <Icon name="arrow_forward" />
         </Link>

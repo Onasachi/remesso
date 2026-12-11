@@ -11,8 +11,11 @@ import { Wordmark } from "./Mark";
 /// everywhere else it is a way back. Opay and Moniepoint users expect exactly
 /// this shape; a persistent tab strip for two destinations is noise.
 const TITLES: Array<[RegExp, string]> = [
-  [/^\/schedules\/new/, "New schedule"],
-  [/^\/schedules\/[^/]+/, "Schedule"],
+  [/^\/schedules\/new/, "Pay"],
+  [/^\/schedules\/[^/]+/, "Payment"],
+  [/^\/pay/, "Pay"],
+  [/^\/request\/new/, "Ask to be paid"],
+  [/^\/r\/[^/]+/, "Request"],
 ];
 
 export function AppHeader() {

@@ -16,7 +16,7 @@ export default function TermsPage() {
         <>
           <p>
             Cracked Studio (&quot;Cracked Studio,&quot; &quot;we,&quot; &quot;us,&quot; or &quot;our&quot;) builds and
-            operates Remesso, a service for sending stablecoin payments on the Celo blockchain on a schedule, available
+            operates Remesso, a service for sending stablecoin payments, payment requests and invoices on the Celo blockchain, available
             at remesso.xyz and remesso.crackedstudios.xyz, inside MiniPay, through our public APIs, and through the Remesso plugin for
             Claude (together, the &quot;Services&quot;).
           </p>

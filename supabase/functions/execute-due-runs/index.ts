@@ -123,6 +123,16 @@ Deno.serve(async () => {
   // claimed: until they settle, `due_schedules` won't offer their schedules.
   const recovered = await recoverStale();
 
+  // Remesso makes no automated payments (2026-12-11, after MiniPay declined
+  // the listing for them). Every payment is now run by its own payer
+  // (`runNow`), so this sends nothing unless AUTOMATED_RUNS_ENABLED=1. Its
+  // cron is unscheduled too; this refusal is what keeps a stray call, or the
+  // old wake-ups, from bringing automation back. Settling what an earlier
+  // invocation left in flight, above, still happens.
+  if (Deno.env.get("AUTOMATED_RUNS_ENABLED") !== "1") {
+    return json({ processed: 0, disabled: "automated payments are off", recovered, results: [] });
+  }
+
   // Scoped to the contract this executor is configured with. Schedule ids are
   // per-contract and every deployment numbers from 1, so an unscoped query
   // would hand V4 a V3 row's id and run a different sender's schedule.

@@ -97,6 +97,18 @@ export const executorAbi = [
     inputs: [{ name: "id", type: "uint256" }],
     outputs: [],
   },
+  // The payer runs their own payment: every payment since 2026-12-11 is a
+  // one-payment schedule its sender creates and runs at once.
+  {
+    type: "function",
+    name: "runNow",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "id", type: "uint256" },
+      { name: "amountOutMinimum", type: "uint256" },
+    ],
+    outputs: [{ name: "amountOut", type: "uint256" }],
+  },
   {
     type: "function",
     name: "feeBps",
