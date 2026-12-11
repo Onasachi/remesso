@@ -296,9 +296,8 @@ choose, and the app is built around asking to be paid.
   - the page never shows the address being paid.
 - **The switch is `AUTOMATED_RUNS_ENABLED`.** `execute-due-runs` sends
   nothing without `=1` (it still settles stale runs), and `trigger-run`
-  answers 410. It was left at `1` on deploy so the app live before this one
-  kept paying. **Unset it once the new web app is live:**
-  `supabase secrets unset AUTOMATED_RUNS_ENABLED`. Its cron stays scheduled;
+  answers 410. It stayed at `1` until the new web app was live, then was
+  **unset on 2026-12-11** (verified: `disabled`, and 410). Its cron stays scheduled;
   `remesso-preflight` and `remesso-balance-poller` are unscheduled.
 - `/schedules/new` redirects to `/pay` (or `/r/<req>`), dropping `every` and
   `runs`. Old recurring schedules show as "Stopped" with Cancel. The Claude
