@@ -26,7 +26,7 @@ const sans = DM_Sans({
 
 export const metadata: Metadata = {
   title: "Remesso",
-  description: "Send money home on a schedule. Set it once, it runs on its own.",
+  description: "Ask to be paid, send invoices, and pay in stablecoins on Celo. You sign every payment.",
 };
 
 /// MiniPay is a mobile in-wallet browser, so the mobile viewport is the primary

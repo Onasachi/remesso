@@ -42,7 +42,7 @@ export default function RewardsPage() {
       <section className="mt-6">
         <h2 className="eyebrow">How to get it</h2>
         <ol className="mt-2 grid gap-2 text-[14px] text-ink-2">
-          <li>1. Send any amount to someone else with Remesso, once or on a schedule.</li>
+          <li>1. Pay any amount to someone else with Remesso.</li>
           <li>2. The reward lands in the wallet you paid from about 30 minutes after the payment goes through. That is how long Celo takes to make a payment final; we only reward final payments.</li>
         </ol>
       </section>
@@ -64,7 +64,7 @@ export default function RewardsPage() {
         </ul>
       </section>
 
-      <Link href="/schedules/new" className="btn-primary mt-8 w-full">
+      <Link href="/pay" className="btn-primary mt-8 w-full">
         Send a payment
       </Link>
     </div>

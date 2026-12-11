@@ -308,7 +308,7 @@ export function RecipientStep({
 /// the wallet it maps to goes into the draft without ever being rendered.
 /// The schedule still pins that wallet at signing: if they later move their
 /// number to a new MiniPay account, this schedule keeps paying the old one.
-function PhoneField({
+export function PhoneField({
   value,
   set,
   sender,
@@ -472,7 +472,7 @@ function PhoneField({
   }
 
   const inviteText = encodeURIComponent(
-    "I want to send you money every month with Remesso. Get MiniPay so it arrives straight to your phone: https://minipay.opera.com",
+    "I want to send you money with Remesso. Get MiniPay so it arrives straight to your phone: https://minipay.opera.com",
   );
 
   return (

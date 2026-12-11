@@ -267,6 +267,50 @@ These each cost real time to find. None are visible from the code alone.
   with cNGN. Rebuild it with `infra/setup-cngn-proxy.sh`, then whitelist the new
   address — cNGN takes static IPs only, no CIDR.
 
+## No automated payments — requests, invoices and Pay (2026-12-11)
+
+MiniPay declined the listing: it doesn't permit automated payments. So
+Remesso makes none, everywhere. Every payment is sent by its payer, when they
+choose, and the app is built around asking to be paid.
+
+- **Pay** (`web/lib/payOnce.ts`) is a one-payment V5 schedule the payer
+  creates and runs in the same moment:
+  - approve (only when short, up to their balance);
+  - `createSchedule` (interval 3600, maxRuns 1, a day to live, `firstRunAt`
+    an hour out, trigger = the payer with one early send);
+  - `runNow(id, 0)`.
+  It is the SDK's wallet-funded pattern. The fee and `RunExecuted` are
+  unchanged, so payment events, webhooks and rewards (a `run` event) count it.
+  The request is bound *after* the run: bound before, a payer who stopped
+  halfway would leave the request tied to a payment that never ran.
+- **Requests and invoices** (`/request/new`, `/r/[id]`, migration
+  `20261211000002`):
+  - an invoice is a request with a number, items (their total must equal the
+    amount) and a due date. It is unsigned, so MiniPay can make one. The SDK's
+    signed EIP-712 invoices stay for developers;
+  - the payer is optional. A request with none is paid by whoever opens its
+    link, and only a named payer can decline;
+  - new requests are one payment (`payment_requests_one_off`, `not valid` so
+    old rows stand);
+  - `list` takes `to` for the requester's own (180 days);
+  - the page never shows the address being paid.
+- **The switch is `AUTOMATED_RUNS_ENABLED`.** `execute-due-runs` sends
+  nothing without `=1` (it still settles stale runs), and `trigger-run`
+  answers 410. It was left at `1` on deploy so the app live before this one
+  kept paying. **Unset it once the new web app is live:**
+  `supabase secrets unset AUTOMATED_RUNS_ENABLED`. Its cron stays scheduled;
+  `remesso-preflight` and `remesso-balance-poller` are unscheduled.
+- `/schedules/new` redirects to `/pay` (or `/r/<req>`), dropping `every` and
+  `runs`. Old recurring schedules show as "Stopped" with Cancel. The Claude
+  connector's `prepare_payment` and `request_payment` are one payment only.
+- **Integrators (Bitdrum) must run their own payments** with `runNow`
+  (trigger = payer), as `remittances.send` already does. A schedule they
+  create and leave is never run once the flag is unset.
+- Not yet changed:
+  - the SDK's recurring API, `/agent`, the docs, the skills and the ERC-8004
+    registration all still describe schedules;
+  - the agent wallets' spending stays, by decision.
+
 ## Two rails
 
 `Direct` forwards the funding asset itself — sender funds USDT, USDC, USDm (formerly cUSD) or USA₮ and

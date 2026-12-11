@@ -83,6 +83,14 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS });
   if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
 
+  // Retired 2026-12-11 with automated payments: this sold an early send of
+  // someone else's schedule, run by Remesso's executor key. Every payment is
+  // now made by its own payer. Refused before any price is quoted, so nobody
+  // pays to learn it.
+  if (Deno.env.get("AUTOMATED_RUNS_ENABLED") !== "1") {
+    return json({ error: "paid triggering is retired: Remesso no longer runs payments for anyone. The payer runs their own (runNow)." }, 410);
+  }
+
   if (!X402.isConfigured || !executorV4) {
     return json({ error: "paid triggering is not available" }, 503);
   }

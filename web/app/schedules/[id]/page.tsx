@@ -10,33 +10,27 @@ import { waitForTransactionReceipt } from "wagmi/actions";
 import { wagmiConfig } from "@/lib/wagmi";
 import { ensureCelo, txOverrides } from "@/lib/tx";
 import { executorAbi } from "@/lib/abi";
-import { EXECUTOR_ADDRESS, EXPLORER, CNGN, isRemessoTrigger, tokenFor } from "@/lib/config";
+import { EXECUTOR_ADDRESS, EXPLORER, CNGN, tokenFor } from "@/lib/config";
 import { functionError, supabase } from "@/lib/supabase";
 import {
   useHistory,
   useIsMiniPay,
   useOnchainSchedule,
-  useRunnability,
   useSchedule,
-  useTimeUntil,
-  useTriggerAddress,
 } from "@/lib/hooks";
 import { recipientLabel } from "@/lib/identity";
 import { TEXTILE_NAIRA_WITHDRAW, textileNairaCashOut } from "@/lib/textile";
 import {
-  countdown,
   everyLabel,
   formatUnits,
   rateToNairaPerUsd,
   relativeTime,
 } from "@/lib/format";
-import { RunPill, SchedulePill } from "@/components/StatusPill";
-import { ReapproveButton } from "@/components/Reapprove";
-import { Amount, CopyValue, MINIPAY_DEPOSIT_URL, Row, Sheet, Skeleton } from "@/components/ui";
+import { Pill, RunPill } from "@/components/StatusPill";
+import { Amount, CopyValue, Row, Sheet, Skeleton } from "@/components/ui";
 import { one, type Run } from "@/lib/types";
 import { REWARD_WAIT, useRewardEligibility } from "@/lib/hooks";
 import { failureCopy } from "@/lib/failures";
-import { Notices } from "@/components/Notices";
 
 /// No trigger. `setTrigger(id, ZERO, 0)` withdraws a grant.
 const ZERO = "0x0000000000000000000000000000000000000000" as const;
@@ -46,6 +40,8 @@ export default function ScheduleDetailPage() {
   const router = useRouter();
   const search = useSearchParams();
   const justCreated = search.get("created") === "1";
+  // Just paid from the Pay screen (`lib/payOnce.ts`).
+  const justPaid = search.get("paid") === "1";
   // How the payment request a link named was answered, as confirm-schedule
   // judged it from the chain. Only these values are rendered.
   const answered = search.get("answered");
@@ -53,7 +49,6 @@ export default function ScheduleDetailPage() {
   const queryClient = useQueryClient();
   const { writeContractAsync } = useWriteContract();
   const { address: connected } = useAccount();
-  const { data: triggerAddress } = useTriggerAddress();
 
   // `isPending`, not `isLoading`: the latter drops to false between retry
   // attempts, and this page would then say the schedule does not exist while
@@ -61,21 +56,10 @@ export default function ScheduleDetailPage() {
   const { data: schedule, isPending, error: loadError, refetch } = useSchedule(id);
   // Database rows with the chain allowed ahead of them — see `useHistory`.
   const { data: runs } = useHistory(id, schedule);
-  const { data: runnability } = useRunnability(
+  const { refetch: refetchOnchain } = useOnchainSchedule(
     schedule?.onchain_id ?? null,
     schedule?.executor_address,
   );
-  const { data: onchain, refetch: refetchOnchain } = useOnchainSchedule(
-    schedule?.onchain_id ?? null,
-    schedule?.executor_address,
-  );
-
-  // The contract's own next-run time when it has answered, the database mirror
-  // until then. Both are advisory here — this is a clock, not a promise.
-  const nextRunAt = runnability?.nextRunAt != null
-    ? Number(runnability.nextRunAt)
-    : schedule?.next_run_at ?? null;
-  const untilNext = useTimeUntil(schedule?.status === "active" ? nextRunAt : null);
 
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -108,6 +92,14 @@ export default function ScheduleDetailPage() {
   // Direct moves the funding asset untouched — there is no swap to link to.
   const converts = recipient?.payout_type !== "direct";
   const live = schedule.status === "active" || schedule.status === "paused";
+  // A payment made once by its payer, or a recurring schedule from before
+  // 2026-12-11, which no longer runs: Remesso makes no automated payments.
+  const once = Number(schedule.max_runs) === 1;
+  const pill = once
+    ? schedule.status === "completed" ? { label: "Sent", tone: "good" as const } : { label: "Not sent", tone: "neutral" as const }
+    : schedule.status === "completed" ? { label: "Finished", tone: "neutral" as const }
+    : schedule.status === "cancelled" ? { label: "Cancelled", tone: "neutral" as const }
+    : { label: "Stopped", tone: "neutral" as const };
 
   async function act(action: "pause" | "resume" | "cancel" | "revoke") {
     if (!schedule?.onchain_id) return;
@@ -176,14 +168,24 @@ export default function ScheduleDetailPage() {
 
   return (
     <div className="stagger">
-      {justCreated && (
+      {justPaid && (
         <div className="notice-good mt-2 flex items-start gap-3">
           <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-naira text-[11px] text-surface" aria-hidden>
             ✓
           </span>
           <span>
-            <span className="font-medium">You&rsquo;re all set.</span> This runs on its own now
-            — nothing else to do. Come back any time to check on it.
+            <span className="font-medium">Sent.</span> It&rsquo;s in their wallet now.
+            <RewardComing />
+          </span>
+        </div>
+      )}
+      {justCreated && !justPaid && (
+        <div className="notice-good mt-2 flex items-start gap-3">
+          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-naira text-[11px] text-surface" aria-hidden>
+            ✓
+          </span>
+          <span>
+            <span className="font-medium">You&rsquo;re all set.</span> It&rsquo;s set up.
             {answered === "accepted" && " It answers the payment request, on the terms they asked for."}
             {answered === "accepted_with_changes" &&
               " It answers the payment request with your changes; they see the terms you signed."}
@@ -209,36 +211,26 @@ export default function ScheduleDetailPage() {
               </p>
             </div>
           </div>
-          <SchedulePill status={schedule.status} />
+          <Pill label={pill.label} tone={pill.tone} />
         </div>
 
         <div className="mt-5">
           <Amount value={formatUnits(schedule.amount_in, token.decimals)} unit={token.symbol} size="hero" />
           <p className="mt-2 text-[15px] text-ink-2">
-            {everyLabel(schedule.interval_seconds)}
-            {schedule.status === "active" && untilNext !== null && (
-              <>
-                <span className="text-ink-3"> · </span>
-                {untilNext > 0 ? "next in " : ""}
-                <span className={`font-medium tabular-nums ${untilNext > 0 ? "text-ink" : "text-clay-deep"}`}>
-                  {countdown(untilNext)}
-                </span>
-              </>
-            )}
+            {once
+              ? `Once · ${new Date(schedule.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`
+              : `Was ${everyLabel(schedule.interval_seconds).toLowerCase()}`}
           </p>
         </div>
       </section>
 
-      {/* Everything the pre-flight agent found about this schedule's next
-          payment, each with its fix. */}
-      <Notices scheduleId={schedule.id} />
 
       <dl className="mt-5 divide-y divide-line/70 border-y border-line/70">
         {converts && (
           <Row label="Rate floor">₦{rateToNairaPerUsd(schedule.min_rate_e6).toFixed(0)} per USDT</Row>
         )}
-        {schedule.max_runs > 0 && <Row label="Transfers">{schedule.max_runs}</Row>}
-        {schedule.expires_at && (
+        {!once && schedule.max_runs > 0 && <Row label="Transfers">{schedule.max_runs}</Row>}
+        {!once && schedule.expires_at && (
           <Row label="Expires">
             {new Date(schedule.expires_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
           </Row>
@@ -293,104 +285,28 @@ export default function ScheduleDetailPage() {
         </p>
       )}
 
-      {/* The contract's own answer, not our mirror of it. If these disagree, the
-          contract is right and the sender needs to know which one is blocking. */}
-      {runnability && live && (
-        <section className="mt-6">
-          <p className="eyebrow mb-3">Next transfer</p>
-          <ul className="space-y-2.5">
-            <Check
-              ok={runnability.funded}
-              label={`Enough ${token.symbol} in your wallet`}
-              failLabel={`Not enough ${token.symbol} in your wallet`}
-              fix={
-                inMiniPay ? (
-                  <a href={MINIPAY_DEPOSIT_URL} className="font-medium text-clay-deep underline underline-offset-2">
-                    Add money
-                  </a>
-                ) : (
-                  "Top up your wallet."
-                )
-              }
-            />
-            <Check
-              ok={runnability.approved}
-              label="Allowed to send the next one"
-              failLabel="Not allowed to send any more"
-              fix={
-                <>
-                  Remesso can&rsquo;t send any more of your {token.symbol}.
-                  <ReapproveButton token={token} label="Allow payments again" />
-                </>
-              }
-            />
-            <Check
-              ok={runnability.due || schedule.status !== "active"}
-              label="Due now"
-              failLabel="Not due yet"
-              fix={
-                untilNext !== null && untilNext > 0
-                  ? `Next attempt in ${countdown(untilNext)}.`
-                  : "Due now — waiting for it to go through."
-              }
-              neutral
-            />
-          </ul>
-        </section>
+      {/* Remesso makes no automated payments since 2026-12-11 (MiniPay
+          declined them). A recurring schedule from before then stays on-chain
+          and never runs; cancelling it ends it there too. A payment made once
+          that was never sent lapses on its own within a day. */}
+      {live && !once && (
+        <div className="notice-info mt-6">
+          <p className="font-medium text-ink">This schedule no longer runs</p>
+          <p className="mt-0.5">
+            Remesso doesn&rsquo;t make automatic payments any more, so nothing more will be sent. Cancel it to end it
+            on the contract too. To pay {name}, use Pay: you send it yourself, once.
+          </p>
+        </div>
       )}
-
-      {live && onchain?.trigger && onchain.trigger !== ZERO && (
-        <section className="mt-6">
-          <p className="eyebrow mb-3">Collecting early</p>
-          <div className="rounded-xl border border-line bg-surface p-4">
-            <p className="text-[15px] text-ink">
-              A program can bring forward{" "}
-              <span className="font-medium">
-                {onchain.triggersLeft} {onchain.triggersLeft === 1 ? "transfer" : "transfers"}
-              </span>
-            </p>
-            {/* "Remesso" when it is our executor, hex when it is not — the
-                same rule as the review step. A sender who never typed an
-                address cannot check one. */}
-            <p className="mt-1 text-[12px] text-ink-2">
-              {isRemessoTrigger(onchain.trigger, triggerAddress)
-                ? "Remesso, on your behalf"
-                : (
-                  <span className="mono">
-                    {onchain.trigger.slice(0, 10)}…{onchain.trigger.slice(-6)}
-                  </span>
-                )}
-            </p>
-            <p className="mt-2 text-[13px] leading-relaxed text-ink-2">
-              Same amount, same person, and never more often than once a minute. It
-              cannot change anything you signed.
-            </p>
-            <button
-              className="btn-soft btn-sm mt-3"
-              disabled={Boolean(busy)}
-              onClick={() => act("revoke")}
-            >
-              {busy === "Revoking…" ? "Withdrawing…" : "Withdraw this"}
-            </button>
-          </div>
-        </section>
-      )}
-
       {live && (
-        <div className="mt-6 flex gap-2">
-          <button
-            className="btn-soft flex-1"
-            disabled={Boolean(busy)}
-            onClick={() => act(schedule.status === "active" ? "pause" : "resume")}
-          >
-            {busy && busy !== "Cancelling…" ? busy : schedule.status === "active" ? "Pause" : "Resume"}
-          </button>
-          <button
-            className="btn-danger flex-1"
-            disabled={Boolean(busy)}
-            onClick={() => setConfirmCancel(true)}
-          >
-            {busy === "Cancelling…" ? busy : "Cancel"}
+        <div className="mt-4 flex gap-2">
+          {!once && (
+            <Link href="/pay" className="btn-soft flex-1">
+              Pay {name}
+            </Link>
+          )}
+          <button className="btn-danger flex-1" disabled={Boolean(busy)} onClick={() => setConfirmCancel(true)}>
+            {busy === "Cancelling…" ? busy : once ? "Cancel this payment" : "Cancel schedule"}
           </button>
         </div>
       )}
@@ -400,10 +316,9 @@ export default function ScheduleDetailPage() {
         </div>
       )}
 
-      <Sheet open={confirmCancel} onClose={() => setConfirmCancel(false)} title="Cancel this schedule?">
+      <Sheet open={confirmCancel} onClose={() => setConfirmCancel(false)} title={once ? "Cancel this payment?" : "Cancel this schedule?"}>
         <p className="text-[15px] leading-relaxed text-ink-2">
-          No more transfers to {name}. This is written to the contract and cannot be undone —
-          to start again you would set up a new schedule.
+          Nothing will be sent to {name} from it. This is written to the contract and cannot be undone.
         </p>
         <div className="mt-5 flex flex-col gap-2">
           <button
@@ -425,9 +340,7 @@ export default function ScheduleDetailPage() {
         <h2 className="font-display text-[22px] text-ink">History</h2>
         {!runs?.length ? (
           <p className="mt-2 text-[14px] text-ink-2">
-            {schedule.status === "active"
-              ? "Nothing yet. The first transfer will show up here."
-              : "No transfers were made."}
+            No transfers were made.
           </p>
         ) : (
           <ol className="mt-3">
@@ -542,48 +455,6 @@ function RunRow({
   );
 }
 
-/// One readiness line. A failing check names the problem rather than showing
-/// a red mark beside a sentence that says the opposite.
-function Check({
-  ok,
-  label,
-  failLabel,
-  fix,
-  neutral,
-}: {
-  ok: boolean;
-  label: string;
-  failLabel: string;
-  fix: React.ReactNode;
-  neutral?: boolean;
-}) {
-  return (
-    <li className="flex items-start gap-3">
-      <span
-        className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] ${
-          ok ? "bg-naira text-surface" : neutral ? "border border-line text-ink-3" : "bg-danger text-surface"
-        }`}
-        aria-hidden
-      >
-        {ok ? "✓" : neutral ? "" : "!"}
-      </span>
-      <div className="text-[15px] text-ink">
-        {ok ? label : failLabel}
-        {!ok && <div className="text-[13px] text-ink-2">{fix}</div>}
-      </div>
-    </li>
-  );
-}
-
-/// The backend's reason, in Remesso's own words.
-///
-/// The raw string is always rendered and never replaced — it is what actually
-/// happened, and it is what someone will quote when asking for help. Above it
-/// sits one of our sentences, chosen by category: the backend matches the
-/// reasons it writes itself, and asks Jev only about reasons it has never
-/// seen. No model writes the words a sender reads about their money; the worst
-/// a wrong category can do is show a sentence that fits less well than it
-/// could, with the real reason directly underneath.
 function WhatHappened({ reason, skipped }: { reason: string; skipped: boolean }) {
   const { data } = useQuery({
     queryKey: ["classify", reason],

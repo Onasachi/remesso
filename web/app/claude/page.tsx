@@ -39,7 +39,7 @@ export default function ClaudePage() {
         <span className="text-clay">send the money.</span>
       </h1>
       <p className="mt-4 max-w-md text-[16px] leading-relaxed text-ink-2">
-        &ldquo;Send Mum 20 USDT every month.&rdquo; &ldquo;What am I paying?&rdquo; Add Remesso to Claude once and ask in
+        &ldquo;Send Mum 20 USDT.&rdquo; &ldquo;What am I paying?&rdquo; Add Remesso to Claude once and ask in
         your own words, on your phone or your computer.
       </p>
 
@@ -64,7 +64,7 @@ export default function ClaudePage() {
           </Step>
           <Step n={4}>
             Start a new chat and ask, for example: <span className="text-ink">&ldquo;Use Remesso to send 20 USDT to
-            0x… every month.&rdquo;</span> Claude prepares it and gives you a link; you check it and sign in your own
+            0x….&rdquo;</span> Claude prepares it and gives you a link; you check it and sign in your own
             wallet.
           </Step>
         </ol>
