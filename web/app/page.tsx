@@ -17,7 +17,7 @@ import { Mark } from "@/components/Mark";
 import { ConnectButton } from "@/components/ConnectButton";
 import { ripioRampUrl } from "@/lib/ripio";
 import { TEXTILE_NAIRA_WITHDRAW, TEXTILE_SWAP_TO_CNGN } from "@/lib/textile";
-import { ActionBar, Amount, CopyValue, MINIPAY_DEPOSIT_URL, Skeleton } from "@/components/ui";
+import { Amount, CopyValue, MINIPAY_DEPOSIT_URL, Skeleton } from "@/components/ui";
 import { CNGN, isConfigured, NAIRA_PAYOUTS_ENABLED, tokenFor, USDT, type TokenInfo } from "@/lib/config";
 import { flagOf, REGIONS, regionOf, type Region } from "@/lib/regions";
 import { one, type Schedule } from "@/lib/types";
@@ -49,7 +49,7 @@ export default function SchedulesPage() {
   const hasSchedules = Boolean(schedules?.length);
 
   return (
-    <div className="pb-bar">
+    <div className="pb-12">
       <section className="mt-2">
         <div className="flex items-end justify-between gap-4">
           <div>
@@ -212,16 +212,6 @@ export default function SchedulesPage() {
         )}
       </section>
 
-      <ActionBar>
-        <Link href="/pay" className="btn-primary flex-1">
-          <Icon name="send" />
-          Pay someone
-        </Link>
-        <Link href="/request/new" className="btn-soft flex-1">
-          <Icon name="request_quote" />
-          Request
-        </Link>
-      </ActionBar>
     </div>
   );
 }
@@ -290,7 +280,7 @@ function ScheduleCard({ schedule }: { schedule: Schedule }) {
           <p className="mt-1 flex flex-wrap items-baseline gap-x-1.5 text-[13px] text-ink-2">
             <Amount value={formatUnits(schedule.amount_in, token.decimals)} unit={token.symbol} size="sm" />
             <span className="text-ink-3">·</span>
-            <span>{once(schedule) ? new Date(schedule.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : `was ${intervalLabel(schedule.interval_seconds).toLowerCase()}`}</span>
+            <span>{once(schedule) ? new Date(schedule.created_at).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : `was ${intervalLabel(schedule.interval_seconds).replace(" (testing)", "").toLowerCase()}`}</span>
           </p>
           <p className="mt-0.5 truncate text-[13px] text-ink-3">
             {isBank

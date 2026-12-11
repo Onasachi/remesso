@@ -98,7 +98,7 @@ export function IdentityCard() {
       </p>
       <p className="mt-0.5">
         {latest?.status === "duplicate"
-          ? "This passport already verified a different Remesso account. Your schedules here work the same either way."
+          ? "This passport already verified a different Remesso account. Your payments here work the same either way."
           : "Your passport is checked on your phone by the Self app. Remesso gets the result, never a copy of the passport. Nothing here needs it."}
       </p>
       {start.error && <p className="mt-2 text-danger">{start.error.message}</p>}

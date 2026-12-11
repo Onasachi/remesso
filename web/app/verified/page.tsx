@@ -28,7 +28,7 @@ function Outcome() {
       <p className="mt-4 max-w-sm text-[16px] leading-relaxed text-ink-2">
         {ok
           ? "Self has confirmed your passport. Go back to MiniPay — Remesso will show it within a few seconds."
-          : "Self couldn’t complete the check. Go back to MiniPay and try again from Remesso. Nothing about your schedules has changed."}
+          : "Self couldn’t complete the check. Go back to MiniPay and try again from Remesso. Nothing about your payments has changed."}
       </p>
       <p className="mt-6 text-[14px] text-ink-3">You can close this tab.</p>
     </div>

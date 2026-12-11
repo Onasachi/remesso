@@ -26,12 +26,19 @@ export default function PrivacyPage() {
           items={[
             <>
               <strong>Your wallet address</strong>, linked to an anonymous session created when you open the app, so
-              we can show you your schedules.
+              we can show you your payments and requests.
             </>,
             <>
-              <strong>Your schedules</strong>: the recipient&apos;s wallet address, the name you give them (&quot;Who
-              is this for?&quot;), token, amount, how often, the end date, a label, and the status and history of each
-              payment, including transaction hashes.
+              <strong>Your payments</strong>: the recipient&apos;s wallet address, the name you give them (&quot;Who
+              is this for?&quot;), token, amount, a label, and the status and history of each payment, including
+              transaction hashes. Payments made before 11 December 2026 may also record how often they repeated and
+              their end date.
+            </>,
+            <>
+              <strong>Your payment requests and invoices</strong>: the wallet to be paid, the amount and token, your name
+              and note as you write them, an invoice&apos;s number, items and due date, the payer&apos;s name if you give
+              it, and the payer&apos;s wallet address if you name one. Anyone with a request&apos;s link can see what it
+              asks for, including the wallet it pays.
             </>,
             <>
               <strong>A masked phone number</strong> when you pay someone by phone number in MiniPay, for example

@@ -116,8 +116,7 @@ export default function PayPage() {
 
   return (
     <div className="pb-bar">
-      <h1 className="mt-2 font-display text-[28px] text-ink">Pay</h1>
-      <p className="mt-1 text-[14px] text-ink-2">Once, now, from your wallet. Nothing is sent until you sign.</p>
+      <p className="mt-2 text-[14px] text-ink-2">Once, now, from your wallet. Nothing is sent until you sign.</p>
 
       {phase ? (
         <PaySigning
@@ -134,9 +133,8 @@ export default function PayPage() {
               {fromLink && (
                 <div className="notice-info mb-4">
                   <p className="font-medium">A payment link filled this in.</p>
-                  <p className="mt-1 text-sm">
-                    {fromLink.note ? `"${fromLink.note}" ` : ""}Check this is who you mean to pay. Nothing is sent until you sign.
-                  </p>
+                  {fromLink.note && <p className="mt-1 text-sm">&ldquo;{fromLink.note}&rdquo;</p>}
+                  <p className="mt-1 text-sm">Check this is who you mean to pay. Nothing is sent until you sign.</p>
                 </div>
               )}
               <RecipientStep value={recipient} onChange={setRecipient} />
@@ -148,7 +146,7 @@ export default function PayPage() {
                 value={amount}
                 onChange={(v) => { setAmount(v); setReceive(false); }}
                 symbol={token.symbol}
-                label={receive ? `${recipient.displayName || "They"} receive` : "Amount"}
+                label={receive ? (recipient.displayName.trim() ? `${recipient.displayName.trim()} receives` : "They receive") : "Amount"}
               />
               <PayLines amountIn={amountIn} token={token} feeBps={feeBps} balance={balance} inMiniPay={inMiniPay} />
             </>
@@ -175,7 +173,7 @@ export default function PayPage() {
           </button>
         ) : (
           <button className="btn-primary flex-1 rounded-[20px]" disabled={blocker !== null || Boolean(phase)} onClick={pay}>
-            {phase ? "Waiting for your wallet…" : <><Icon name="send" />Pay {amountIn ? `${formatUnits(amountIn, token.decimals)} ${token.symbol}` : ""}</>}
+            {phase ? "Waiting for your wallet…" : <><Icon name="send" />Pay {amountIn ? `${amount} ${token.symbol}` : ""}</>}
           </button>
         )}
       </ActionBar>
