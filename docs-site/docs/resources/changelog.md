@@ -5,6 +5,15 @@ description: What changed in each release of remesso-sdk.
 
 Releases of [`remesso-sdk`](https://www.npmjs.com/package/remesso-sdk) on npm.
 
+## 0.3.2
+
+Released 11 December 2026.
+
+- **Payments name their request and invoice.** Payment events (`events.list`) and webhook payloads carry `requestId` and `invoiceId` when the payment answered a request or settled a registered invoice.
+- **`requests.notify(scheduleId)`** tells Remesso about a schedule you just created, so it is seen in seconds instead of minutes. `requests.answer` now returns the payment's state too.
+- **`invoices.register`** registers a signed invoice with Remesso, so its payment is linked to it. `invoices.create` registers the invoice for you.
+- **Run your own payments.** Remesso no longer runs payments on a schedule: a schedule you create is paid when its payer calls `runNow`. `remittances.send` already does this.
+
 ## 0.3.1
 
 Released 28 October 2026.
