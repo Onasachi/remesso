@@ -2,7 +2,7 @@
 
 > Recurring and agent payments on Celo, in TypeScript.
 
-Every page of https://docs.remesso.xyz for remesso-sdk 0.3.2, in the order of its sidebar. Each page starts with a level-1 heading and its URL.
+Every page of https://docs.remesso.xyz for remesso-sdk 0.3.3, in the order of its sidebar. Each page starts with a level-1 heading and its URL.
 
 # Introduction
 
@@ -5271,6 +5271,12 @@ Report security issues privately to the Remesso maintainers, through the [reposi
 Source: https://docs.remesso.xyz/docs/resources/changelog
 
 Releases of [`remesso-sdk`](https://www.npmjs.com/package/remesso-sdk) on npm.
+
+## 0.3.3
+
+Released 14 December 2026. Documentation only: no code changed.
+
+- **The README describes payments as they work now.** Every payment is sent by its payer: the quickstart, payment requests and builder codes use `remittances.send`, and the costs and API table follow. Requests are for one payment.
 
 ## 0.3.2
 

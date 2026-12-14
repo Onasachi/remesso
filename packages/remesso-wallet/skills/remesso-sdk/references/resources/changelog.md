@@ -6,6 +6,12 @@ Source: https://docs.remesso.xyz/docs/resources/changelog
 
 Releases of [`remesso-sdk`](https://www.npmjs.com/package/remesso-sdk) on npm.
 
+## 0.3.3
+
+Released 14 December 2026. Documentation only: no code changed.
+
+- **The README describes payments as they work now.** Every payment is sent by its payer: the quickstart, payment requests and builder codes use `remittances.send`, and the costs and API table follow. Requests are for one payment.
+
 ## 0.3.2
 
 Released 11 December 2026.
