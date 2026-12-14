@@ -4,10 +4,9 @@ Agent-to-agent remittances on Celo, in TypeScript, on viem. Build agents that
 request payments, pay other agents and verify settlement before fulfilling an
 order, using either the agent's own wallet or a delegated treasury policy.
 
-- **Schedules:** a payer signs once, on-chain, a fixed amount to a fixed
-  address on a fixed cadence. Remesso's executor sends each payment when it is
-  due. Nothing can change the recipient, the amount or the cadence afterwards;
-  cancelling is the only edit.
+- **Payments from a wallet:** `remittances.send` pays an exact amount once,
+  signed and sent by the payer's own key, however often it is retried.
+  Remesso sends no payment for anyone: every payment is made by its payer.
 - **Agent payments:** a person grants their agent's key a policy (one token, a
   cap per payment and per day, an expiry). The agent pays from the person's
   wallet, and the contract refuses anything outside the policy. A payment
@@ -15,10 +14,6 @@ order, using either the agent's own wallet or a delegated treasury policy.
 - **Payment requests:** ask a wallet to pay you, and see when it's paid.
 - **Payment events and signed webhooks:** know you were paid without running a
   node.
-
-> **The default client uses live Celo mainnet contracts, which have not been
-> audited by a person.** The local development fork below provides a place to
-> test without spending real money.
 
 The developer page walks through the same steps: https://remesso.xyz/developers
 
@@ -194,7 +189,7 @@ it; its generic SDK write tools need explicit host authorization.
 See the [production service guide](../../docs-site/docs/guides/production-sdk.md)
 for complete invoice verification, database fulfillment, signer and tool examples.
 
-## Scheduled payment and webhook quickstart
+## Payment and webhook quickstart
 
 About 15 minutes, most of it waiting. Node 20 or later.
 
@@ -275,31 +270,31 @@ A quick tunnel gets a new URL each time it starts, and an address can hold 5
 subscriptions: drop old ones with `webhooks.revoke({ url })`.
 
 **5. Pay.** In a second terminal, save this as `pay.ts` and run
-`npx tsx pay.ts`. One payment of 1 USDT, the smallest the executor sends: it
-approves the contract and creates the schedule, two transactions.
+`npx tsx pay.ts`. The receiver gets exactly 1 USDT; the payer sends
+1.0025, the 0.25% fee on top. The payer's key approves the contract if needed, creates a one-payment schedule and runs it:
+up to three transactions, all signed by the payer.
 
 ```ts
-import { createRemesso, formatAmount } from "remesso-sdk";
+import { createRemesso } from "remesso-sdk";
 import { privateKeyToAccount } from "viem/accounts";
 
 const payer = createRemesso({
   account: privateKeyToAccount(process.env.PAYER_KEY as `0x${string}`),
 });
 
-const s = await payer.schedules.create({
-  to: process.env.RECEIVER!,
+const sent = await payer.remittances.send({
+  funding: "wallet",
+  to: process.env.RECEIVER as `0x${string}`,
   amount: "1",
   token: "USDT",
-  every: "week",
-  runs: 1,
+  idempotencyKey: "quickstart-1", // a retry with this key never pays twice
 });
-console.log("schedule", s.id, "pays", formatAmount(s.recipientGets, "USDT"), s.hash);
+console.log(sent.status, sent.hash);
 ```
 
-**6. Watch the receiver's terminal.** Remesso finds a schedule created outside
-its app within about 5 minutes, and sends the payment within a minute of that.
-A minute or two later the handler gets `payment.received` with `final: false`:
-0.9975 USDT, after the 0.25% fee. `payment.finalized` follows when Celo
+**6. Watch the receiver's terminal.** Within a minute or two the handler gets
+`payment.received` with `final: false`:
+1 USDT. `payment.finalized` follows when Celo
 finalizes the block, 25 to 30 minutes later. A failed delivery is retried with
 the same `webhook-id` for 24 hours, so dedupe on it.
 
@@ -313,19 +308,18 @@ for await (const e of receiver.events.watch({ role: "to", kinds: ["run", "policy
 
 ## Getting paid by request
 
-The request lands in the payer's Remesso inbox, and the link opens their form
-filled in. It carries `req=`, so the schedule they sign is reported against
-your request. Nothing is authorised until they sign in their own wallet.
+The request lands in the payer's Remesso inbox, and its link can be paid by
+whoever opens it. Requests are for one payment. Nothing moves until the payer
+signs in their own wallet.
 
 ```ts
 const req = await receiver.requests.create({
   payer: "0xTheirWallet",
   amount: "50",
   token: "USDT",
-  every: "month",
-  runs: 12,
+  runs: 1,
   from: "Ada's studio",
-  note: "monthly retainer",
+  note: "Invoice 1042",
 });
 console.log(req.link); // send it however you already reach them
 
@@ -333,13 +327,15 @@ const paid = await receiver.requests.waitUntilPaid(req.id);
 console.log(paid.payment?.txs);
 ```
 
-A requested amount is what you receive: the payer's form signs `grossFor` of
-it, the amount plus the fee. Accepted is not paid; `waitUntilPaid` waits for a
-payment with a transaction. A payer using the SDK answers with the request's
-own terms:
+A requested amount is what you receive: the payer sends it plus the fee.
+Accepted is not paid; `waitUntilPaid` waits for a payment with a
+transaction. A payer using the SDK pays it with its exact terms:
 
 ```ts
-await payer.schedules.create({ request: req.id }); // the request's terms, the fee on top
+await payer.remittances.send({
+  funding: "wallet", to: "0xYourWallet", amount: "50", token: "USDT",
+  requestId: req.id, idempotencyKey: `request:${req.id}`,
+});
 ```
 
 ## Agent payments
@@ -407,10 +403,9 @@ await agent.requests.pay(requestId); // its reference goes in the memo, so the r
 Celo credits on-chain volume to the app that caused it, by the ERC-8021 code
 on each transaction
 ([attribution tags](https://github.com/celo-org/attribution-tags)). Pass your
-own, and every transaction this client sends carries it after Remesso's.
-Remesso's executor then carries it on every run of each schedule the client
-creates, so the volume a schedule moves counts for you too, for as long as it
-runs.
+own, and every transaction this client sends carries it after Remesso's,
+including the one that sends a payment, so the volume your app moves counts for
+you.
 
 ```ts
 import { createRemesso } from "remesso-sdk";
@@ -420,11 +415,9 @@ const payer = createRemesso({
   account: privateKeyToAccount(process.env.PAYER_KEY as `0x${string}`),
   builderCodes: ["your_code"],
 });
-const s = await payer.schedules.create({ to: "0xRecipient", amount: "5", token: "USDT", every: "month", runs: 12 });
-
-// A minute later, what Remesso read from the transaction that created it:
-const { events } = await payer.events.list({ role: "from", kinds: ["schedule_created"] });
-console.log(events.find((e) => e.refId === s.id.toString())?.details?.builderCodes); // ["your_code"]
+await payer.remittances.send({
+  funding: "wallet", to: "0xRecipient", amount: "5", token: "USDT", idempotencyKey: "order-7",
+});
 ```
 
 - Up to three codes, each 1 to 32 of `a-z`, `0-9` and `_`. The SDK refuses
@@ -438,21 +431,20 @@ console.log(events.find((e) => e.refId === s.id.toString())?.details?.builderCod
 
 ## What it costs
 
-- **0.25% of each scheduled payment**, taken from it and rounded up: a 1 USDT
-  payment delivers 0.9975. Policy payments carry no fee. Receiving costs
+- **0.25% of each wallet-funded payment**, on top of the amount and rounded
+  up: delivering 1 USDT costs the payer 1.0025. Policy payments carry no fee. Receiving costs
   nothing.
-- **Per payment, the executor sends the equivalent of 1 to 1,000 dollars**: 1
+- **Each payment is the equivalent of 1 to 1,000 dollars**: 1
   to 1,000 USDT, USDC, USA₮ or USDm; 1,500 to 1.5 million wARS; 5 to 5,000
   wBRL; 3,100 to 3.1 million wCOP; 18 to 18,000 wMXN; 950 to 950,000 wCLP; 3
-  to 3,000 wPEN; 1,300 to 1.3 million cNGN. Outside that a
-  schedule is valid on-chain and never runs, so the SDK refuses it before
-  signing. `runLimits(token)` gives the bounds, and
+  to 3,000 wPEN; 1,300 to 1.3 million cNGN. The SDK refuses anything
+  outside that before signing. `runLimits(token)` gives the bounds, and
   `https://engaboljiqudghvzmebq.supabase.co/functions/v1/agent` publishes them
   under `limits.perRun`.
-- **Gas, measured on our own transactions, not promised:** creating a schedule
-  is about 224,000 gas (about $0.004) plus an approval, paid by the payer. Each
-  payment is about 91,875 gas, paid by Remesso's executor. A policy payment is
-  about 85,000 gas, paid by the agent. That was at 202 gwei with CELO near
+- **Gas, measured on our own transactions, not promised:** a wallet-funded
+  payment is up to three transactions (approve, create, run), about 370,000
+  gas in all, paid by the payer. A policy payment is one transaction, about
+  85,000 to 90,000 gas, paid by the agent. That was at 202 gwei with CELO near
   $0.09; the numbers move with both.
 
 ## API
@@ -468,20 +460,23 @@ console.log(events.find((e) => e.refId === s.id.toString())?.details?.builderCod
 | `store` | Where agent payments are recorded so a retry pays once. Default: memory. |
 | `fetchText` | Reads an https or ipfs registration file for `agents.find`: pass `safeFetchText`. |
 | `attribution` | Tag transactions for ERC-8021 attribution. Default true. |
-| `builderCodes` | Your own ERC-8021 codes, up to three: on every transaction this client sends, and on every run of the schedules it creates (see Builder codes). |
+| `builderCodes` | Your own ERC-8021 codes, up to three: on every transaction this client sends (see Builder codes). |
 
 The client:
 
 | | |
 |---|---|
 | `address` | This client's address, or null when it only reads. |
-| `schedules.create(input)` | Approve and create a schedule. `amount` (what you send each time) or `receive` (what arrives); `token`, `every`, `runs`, `firstRunAt`, `trigger`, `request`. Refuses amounts outside the per-run limits before signing. |
+| `remittances.send(input)` | Pay an exact amount once: `funding` (`"wallet"` or `"policy"`), `to`, `amount`, `token`, `idempotencyKey`, optional `requestId` and `policyId`. Also `prepare`, `reconcile` and `recoverPending`. |
+| `receipts.verify(input)` | Check a payment on the chain: `txHash`, `from`, `to`, `token`, `amount`, and `scheduleId` or `policyId`, with `finality`. |
+| `invoices.*` | Signed EIP-712 invoices: `sign`, `create`, `pay`, `verifyPayment`, `register`. See the [docs](https://docs.remesso.xyz). |
+| `schedules.create(input)` | Approve and create a schedule. Remesso no longer sends scheduled payments: a schedule pays only when its payer, or a trigger it granted, calls `runNow`. `amount` (what you send each time) or `receive` (what arrives); `token`, `every`, `runs`, `firstRunAt`, `trigger`, `request`. Refuses amounts outside the per-run limits before signing. |
 | `schedules.get(id)` | The schedule as the contract stores it, with what the recipient gets per payment. |
 | `schedules.status(id)` | Whether a payment is due, funded and approved. |
 | `schedules.list(sender?)` | The ids of every schedule a sender created. |
 | `schedules.cancel(id)` | Stop it for good. |
 | `schedules.setActive(id, active)` | Pause or resume. |
-| `schedules.setTrigger(id, trigger, count)` | Change who may bring a payment forward; `"remesso"` grants Remesso's executor. |
+| `schedules.setTrigger(id, trigger, count)` | Change who may bring a payment forward. |
 | `pay(input)` | As an agent, pay through a policy: `to`, `amount`, `token`, `policyId`, optional `payer`, `memo`, `idempotencyKey`, `allowRepeat`, `waitMs` (1–120,000 ms). |
 | `policies.find(agent?)` | Every policy naming an agent, newest first. |
 | `policies.get(id)` | A policy, with what it can spend right now. |
@@ -517,7 +512,7 @@ The client:
 | `feeOf`, `netOf`, `grossFor` | The commission in base units, rounded up as the contract rounds it. |
 | `token`, `findToken` | A token by symbol (USAT for USA₮) or address. |
 | `toUnits`, `formatAmount` | Decimal strings to base units and back. |
-| `runLimits(token)` | The per-run bounds the executor sends. |
+| `runLimits(token)` | The bounds on one payment in that token. |
 | `memo32(memo)` | A memo as bytes32, refused over 32 bytes. |
 | `memoryStore()` | The default payment store. |
 | `deployment` | Celo mainnet as Remesso runs it, generated from what is live. |
