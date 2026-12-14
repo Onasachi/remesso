@@ -114,3 +114,17 @@ verify_jwt = false
 
 [functions.deliver-webhooks]
 verify_jwt = true
+
+# Naira bank payouts through Paycrest. naira-payout is called by the Next
+# route with the sender's JWT, as cngn-proxy is; the cron sends the service
+# role key. Paycrest signs webhooks with an HMAC (X-Paycrest-Signature) and has
+# no Supabase JWT, so the platform must let it through — the handler verifies
+# the signature and answers 401 on a mismatch.
+[functions.naira-payout]
+verify_jwt = true
+
+[functions.reconcile-naira-payouts]
+verify_jwt = true
+
+[functions.paycrest-webhook]
+verify_jwt = false

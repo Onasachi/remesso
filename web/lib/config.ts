@@ -220,6 +220,17 @@ export const CNGN_RAILS_ENABLED = process.env.NEXT_PUBLIC_ENABLE_CNGN_RAILS === 
 export const BANK_PAYOUTS_ENABLED =
   CNGN_RAILS_ENABLED && /^0x[a-fA-F0-9]{40}$/.test(CNGN_REDEMPTION_ADDRESS);
 
+/// One-off naira payouts into a Nigerian bank account, through Paycrest
+/// (2026-12-10). Separate from the cNGN rails above, and from any schedule:
+/// the sender's own wallet sends to a Paycrest order's deposit address, and
+/// Paycrest's provider pays the bank. Off unless set; the backend has its own
+/// flag (`NAIRA_PAYOUTS_ENABLED`), because hiding a screen is not refusing.
+export const NAIRA_PAYOUTS_ENABLED = process.env.NEXT_PUBLIC_ENABLE_NAIRA_PAYOUTS === "1";
+
+/// What Paycrest pays out from on Celo (`GET /v2/tokens`). cNGN is offered
+/// outside MiniPay only, which shows its own four dollars and nothing else.
+export const NAIRA_PAYOUT_TOKENS: TokenInfo[] = [USDT, USDC, CNGN];
+
 export const EXPLORER =
   CHAIN_ID === 42220 ? "https://celoscan.io" : "https://celo-sepolia.blockscout.com";
 

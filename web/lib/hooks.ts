@@ -46,8 +46,11 @@ export function useSchedules() {
   const { data: senderId } = useSenderId();
   return useQuery({
     queryKey: ["schedules", senderId],
-    enabled: Boolean(senderId),
+    // `null` is an answer: a wallet that has never paid has no sender row, so
+    // it has no payments. Waiting on it instead left the list loading forever.
+    enabled: senderId !== undefined,
     queryFn: async () => {
+      if (!senderId) return [] as Schedule[];
       const { data, error } = await supabase()
         .from("schedules")
         .select("*, recipients(*)")
@@ -482,4 +485,126 @@ export function useTriggerAddress() {
   // human-readable ABI, and an address that arrives as `{}` is an address the
   // caller will happily write into a grant.
   return { ...q, data: q.data as `0x${string}` | undefined };
+}
+
+/// The first-payment rewards campaign (`pay-rewards`). Its id is a setting so
+/// a later campaign is an env change; the cap and amount are read live.
+export const REWARDS_CAMPAIGN = process.env.NEXT_PUBLIC_REWARDS_CAMPAIGN ?? "first-payment-2026-11";
+
+export type RewardCampaign = {
+  /// Null: no limit on how many people get one.
+  cap: number | null;
+  taken: number;
+  amount_units: string;
+  token: string;
+  active: boolean;
+};
+
+/// How many of the campaign's places are taken. Null when there is no
+/// campaign (or the database doesn't have the table yet): show nothing.
+export function useRewardCampaign() {
+  return useQuery({
+    queryKey: ["reward-campaign", REWARDS_CAMPAIGN],
+    refetchInterval: 5 * 60_000,
+    queryFn: async () => {
+      const { data, error } = await supabase().rpc("reward_campaign_status", { p_campaign: REWARDS_CAMPAIGN });
+      if (error) return null;
+      return ((data ?? [])[0] ?? null) as RewardCampaign | null;
+    },
+  });
+}
+
+/// The connected wallet's own reward, if it has one.
+export function useMyReward() {
+  const { address } = useAccount();
+  return useQuery({
+    queryKey: ["my-reward", REWARDS_CAMPAIGN, address],
+    enabled: Boolean(address),
+    refetchInterval: 60_000,
+    queryFn: async () => {
+      const { data, error } = await supabase().rpc("reward_for_wallet", {
+        p_campaign: REWARDS_CAMPAIGN,
+        p_wallet: address!,
+      });
+      if (error) return null;
+      return ((data ?? [])[0] ?? null) as { status: string; amount_units: string; token: string; tx_hash: string | null } | null;
+    },
+  });
+}
+
+const MINIPAY_ISSUER = "0x7888612486844Bb9BE598668081c59A9f7367FBc" as const;
+const FEDERATED_ATTESTATIONS = "0x0aD5b1d0C25ecF6266Dd951403723B2687d6aff2" as const;
+const lookupIdentifiersAbi = [
+  {
+    type: "function",
+    name: "lookupIdentifiers",
+    stateMutability: "view",
+    inputs: [
+      { name: "account", type: "address" },
+      { name: "trustedIssuers", type: "address[]" },
+    ],
+    outputs: [
+      { name: "countsPerIssuer", type: "uint256[]" },
+      { name: "identifiers", type: "bytes32[]" },
+    ],
+  },
+] as const;
+
+/// Whether MiniPay has attested a phone number for this wallet: the same
+/// on-chain read `pay-rewards` makes, so the reward banner never says
+/// "verified" about a wallet the payout would refuse. Undefined while loading.
+export function useMiniPayPhoneVerified(): boolean | undefined {
+  const { address } = useAccount();
+  const q = useReadContract({
+    address: FEDERATED_ATTESTATIONS,
+    abi: lookupIdentifiersAbi,
+    functionName: "lookupIdentifiers",
+    args: address ? [address, [MINIPAY_ISSUER]] : undefined,
+    query: { enabled: Boolean(address), staleTime: 10 * 60_000 },
+  });
+  if (!address || q.isPending) return undefined;
+  if (q.isError) return false;
+  return (q.data?.[1]?.length ?? 0) > 0;
+}
+
+
+/// How long after a payment its reward lands: index-events marks a payment
+/// final 23–31 minutes after it, and pay-rewards runs every five. Said as
+/// "about half an hour" everywhere a person reads it.
+export const REWARD_WAIT = "about 30 minutes";
+
+/// Whether this wallet would earn the live reward with its next payment: a
+/// campaign is open, it hasn't had one, and it is a person (a MiniPay number
+/// or a live Self check). `undefined` while that is still being read.
+export function useRewardEligibility() {
+  const { data: c } = useRewardCampaign();
+  const { data: mine, isPending: minePending } = useMyReward();
+  const phone = useMiniPayPhoneVerified();
+  const { data: identity } = useIdentity();
+  if (!c || !c.active || (c.cap !== null && c.taken >= c.cap)) return { campaign: c ?? null, eligible: false } as const;
+  if (minePending || phone === undefined) return { campaign: c, eligible: undefined } as const;
+  const person = phone || identity?.verified?.environment === "live";
+  return { campaign: c, eligible: !mine && person } as const;
+}
+
+/// The moment this browser saw this wallet start a payment that runs at once,
+/// so the home screen can say the reward is coming in the half hour before
+/// pay-rewards has seen it. A hint only: browser storage, never trusted.
+const justPaidKey = (wallet: string) => `remesso:paid-at:${wallet.toLowerCase()}`;
+export function markJustPaid(wallet: string | undefined) {
+  if (!wallet) return;
+  try {
+    localStorage.setItem(justPaidKey(wallet), String(Date.now()));
+  } catch {
+    // Private mode or blocked storage: the banner just won't say it.
+  }
+}
+export function justPaidAt(wallet: string | undefined): number | null {
+  if (!wallet) return null;
+  try {
+    const v = Number(localStorage.getItem(justPaidKey(wallet)));
+    return Number.isFinite(v) && v > 0 ? v : null;
+  } catch {
+    return null;
+  }
 }

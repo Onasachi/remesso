@@ -93,7 +93,9 @@ export function one<T>(rel: T | T[] | null | undefined): T | null {
 /// `payment_requests_for` RPC.
 export type PaymentRequest = {
   id: string;
-  payer_address: string;
+  payer_address: string | null;
+  kind?: "request" | "invoice";
+  invoice_number?: string | null;
   to_address: string;
   amount: string | null;
   token_symbol: string | null;

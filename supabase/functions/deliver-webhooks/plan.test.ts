@@ -81,3 +81,15 @@ Deno.test("a policy payment's payload names the policy and carries the memo", ()
   assertEquals([p.data.policy, p.data.memo, p.data.memoText], ["7", "0x6162", "ab"]);
   assertEquals("schedule" in p.data || "amountIn" in p.data, false);
 });
+
+Deno.test("the payload names the request and invoice it paid, or null for each", () => {
+  const at = new Date("2026-12-11T12:00:00Z");
+  const linked = payloadFor(
+    { ...run, request_id: "907ba137-8bd0-43c0-9f73-e71aee2052f5", invoice_id: "0x" + "ab".repeat(32) },
+    "payment.received",
+    at,
+  );
+  assertEquals([linked.data.requestId, linked.data.invoiceId], ["907ba137-8bd0-43c0-9f73-e71aee2052f5", "0x" + "ab".repeat(32)]);
+  const bare = payloadFor(run, "payment.received", at);
+  assertEquals([bare.data.requestId, bare.data.invoiceId], [null, null]);
+});

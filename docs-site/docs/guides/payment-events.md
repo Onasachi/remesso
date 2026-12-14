@@ -133,6 +133,8 @@ Amounts and ids are strings, because an 18-decimal amount doesn't fit in a JavaS
 | `amount` | string or null | Base units after the fee: what the recipient received. |
 | `amountIn` | string or null | For a run, base units before the fee: what left the payer. |
 | `memo`, `memoText` | string or null | A policy payment's 32-byte memo, and the same as text when it is plain text. A request's reference travels here. |
+| `requestId` | string or null | The payment request this payment answered, if any. |
+| `invoiceId` | string or null | The registered invoice it settled, if any. |
 | `runNumber` | number or null | Which payment of the schedule this run was, from 1. |
 | `early` | boolean or null | For a run, whether a trigger brought it forward. |
 | `details` | object | Facts specific to the kind (below). |

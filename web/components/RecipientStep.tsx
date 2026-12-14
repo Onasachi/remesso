@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { isAddress } from "viem";
 import { fetchBanks, verifyAccount, type AccountDetails } from "@/lib/api";
-import { BANK_PAYOUTS_ENABLED, CNGN_RAILS_ENABLED, DIRECT_TOKENS, type TokenInfo } from "@/lib/config";
+import { BANK_PAYOUTS_ENABLED, CNGN_RAILS_ENABLED, DIRECT_TOKENS, NAIRA_PAYOUTS_ENABLED, type TokenInfo } from "@/lib/config";
+import Link from "next/link";
 import { isMiniPay } from "@/lib/wagmi";
 import { useAllowedDirectTokens, useIsMiniPay } from "@/lib/hooks";
 import { lookupPhone } from "@/lib/phoneLookup";
@@ -203,10 +204,20 @@ export function RecipientStep({
                   <Icon name="check_circle" size={18} fill className="text-naira" />
                   Arrives in their MiniPay as {value.token.symbol}
                 </p>
-                {/* Naira in a bank, for a Nigerian recipient of USDT: theirs
-                    to do on Textile (lib/textile.ts). Not inside MiniPay,
-                    which has its own cash-out. */}
-                {!inMiniPay && textileNairaCashOut(value.token) && (
+                {/* Naira straight into their bank, once, through Paycrest
+                    (app/naira) — in MiniPay too. Without it, a Nigerian
+                    recipient of USDT cashes out themselves on Textile
+                    (lib/textile.ts), outside MiniPay only. */}
+                {NAIRA_PAYOUTS_ENABLED ? (
+                  <Link
+                    href="/naira"
+                    className="mt-2 inline-flex min-h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-[12px] text-ink-2 transition hover:border-ink-3 hover:text-ink"
+                  >
+                    <span>🇳🇬</span>
+                    Naira to a bank account? Send it once
+                    <Icon name="arrow_forward" size={14} />
+                  </Link>
+                ) : !inMiniPay && textileNairaCashOut(value.token) && (
                   <a
                     href={textileNairaCashOut(value.token)!}
                     target="_blank"
@@ -297,7 +308,7 @@ export function RecipientStep({
 /// the wallet it maps to goes into the draft without ever being rendered.
 /// The schedule still pins that wallet at signing: if they later move their
 /// number to a new MiniPay account, this schedule keeps paying the old one.
-function PhoneField({
+export function PhoneField({
   value,
   set,
   sender,
@@ -408,8 +419,18 @@ function PhoneField({
         // Their name from the contact, unless the sender already wrote one.
         ...(c.name?.trim() && !value.displayName.trim() ? { displayName: c.name.trim().slice(0, 60) } : {}),
       });
-    } catch {
-      setError("Couldn't open your contacts here. Type their number instead.");
+    } catch (e) {
+      // MiniPay documents no error codes for this. A cancel (EIP-1193's 4001)
+      // is not a failure; anything else shows MiniPay's own words, because
+      // "couldn't open" was wrong when the picker opened and the CONTACT was
+      // the problem (seen 2026-11-11), and it hid the reason from us.
+      const err = e as { code?: number; message?: string } | undefined;
+      console.error("minipay_requestContact failed", err);
+      if (err?.code === 4001) return;
+      const why = err?.message?.trim().slice(0, 120);
+      setError(
+        `MiniPay couldn't use that contact${why ? ` (${why})` : ""}. They may not have MiniPay yet. Type their number instead.`,
+      );
     }
   }
 
@@ -451,7 +472,7 @@ function PhoneField({
   }
 
   const inviteText = encodeURIComponent(
-    "I want to send you money every month with Remesso. Get MiniPay so it arrives straight to your phone: https://minipay.opera.com",
+    "I want to send you money with Remesso. Get MiniPay so it arrives straight to your phone: https://minipay.opera.com",
   );
 
   return (

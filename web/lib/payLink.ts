@@ -127,5 +127,5 @@ export function buildPayLink(
   })) {
     if (v) q.set(k, String(v));
   }
-  return `${origin.replace(/\/+$/, "")}/schedules/new?${q.toString()}`;
+  return `${origin.replace(/\/+$/, "")}/pay?${q.toString()}`;
 }

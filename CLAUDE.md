@@ -45,6 +45,18 @@ deno test --allow-env --allow-read --allow-net supabase/functions/_shared/x402.t
 # pre-flight agent — what it tells a sender about an upcoming payment, and how urgently
 deno test supabase/functions/_shared/preflight.test.ts
 
+# first-payment rewards — who earns one: a verified person's first real payment to someone else
+deno test --allow-env supabase/functions/_shared/rewards.test.ts
+
+# which request and invoice a payment answered (events API, webhooks)
+deno test supabase/functions/_shared/payment-links.test.ts
+# the backend's invoice id must be the SDK's (needs the SDK's config)
+deno test --allow-env --allow-read --unstable-sloppy-imports --config packages/remesso-sdk/deno.json \
+  supabase/functions/_shared/invoice.test.ts
+
+# naira bank payouts (Paycrest) — amounts, status order, webhook signature
+deno test --allow-env supabase/functions/_shared/paycrest.test.ts
+
 # mirror status — a pause is a pause, not "completed"
 deno test supabase/functions/_shared/schedule-status.test.ts
 
@@ -56,6 +68,9 @@ deno test --allow-env --unstable-sloppy-imports web/lib/format.test.ts
 
 # approval size — one approval covers every transfer the contract will run
 deno test --allow-env --unstable-sloppy-imports web/lib/allowance.test.ts
+
+# icons — every icon the app names is in the self-hosted font subset
+(cd web && deno test --allow-read lib/icons.test.ts)
 
 # phone numbers — E.164 normalisation and masking for MiniPay recipients
 (cd web && deno test --unstable-sloppy-imports lib/phone.test.ts)   # from web/: needs its node_modules
@@ -153,6 +168,7 @@ deno check supabase/functions/*/index.ts
 cd web && npx tsc --noEmit && npx next build && npm start   # localhost:3000
 
 # deploy
+supabase functions deploy naira-payout paycrest-webhook reconcile-naira-payouts
 supabase functions deploy execute-due-runs cngn-webhook reconcile-redemptions \
   cngn-proxy balance-poller self-verify self-webhook confirm-schedule
 supabase secrets set --env-file .env.functions
@@ -254,6 +270,49 @@ These each cost real time to find. None are visible from the code alone.
   with cNGN. Rebuild it with `infra/setup-cngn-proxy.sh`, then whitelist the new
   address — cNGN takes static IPs only, no CIDR.
 
+## No automated payments — requests, invoices and Pay (2026-12-11)
+
+MiniPay declined the listing: it doesn't permit automated payments. So
+Remesso makes none, everywhere. Every payment is sent by its payer, when they
+choose, and the app is built around asking to be paid.
+
+- **Pay** (`web/lib/payOnce.ts`) is a one-payment V5 schedule the payer
+  creates and runs in the same moment:
+  - approve (only when short, up to their balance);
+  - `createSchedule` (interval 3600, maxRuns 1, a day to live, `firstRunAt`
+    an hour out, trigger = the payer with one early send);
+  - `runNow(id, 0)`.
+  It is the SDK's wallet-funded pattern. The fee and `RunExecuted` are
+  unchanged, so payment events, webhooks and rewards (a `run` event) count it.
+  The request is bound *after* the run: bound before, a payer who stopped
+  halfway would leave the request tied to a payment that never ran.
+- **Requests and invoices** (`/request/new`, `/r/[id]`, migration
+  `20261211000002`):
+  - an invoice is a request with a number, items (their total must equal the
+    amount) and a due date. It is unsigned, so MiniPay can make one. The SDK's
+    signed EIP-712 invoices stay for developers;
+  - the payer is optional. A request with none is paid by whoever opens its
+    link, and only a named payer can decline;
+  - new requests are one payment (`payment_requests_one_off`, `not valid` so
+    old rows stand);
+  - `list` takes `to` for the requester's own (180 days);
+  - the page never shows the address being paid.
+- **The switch is `AUTOMATED_RUNS_ENABLED`.** `execute-due-runs` sends
+  nothing without `=1` (it still settles stale runs), and `trigger-run`
+  answers 410. It stayed at `1` until the new web app was live, then was
+  **unset on 2026-12-11** (verified: `disabled`, and 410). Its cron stays scheduled;
+  `remesso-preflight` and `remesso-balance-poller` are unscheduled.
+- `/schedules/new` redirects to `/pay` (or `/r/<req>`), dropping `every` and
+  `runs`. Old recurring schedules show as "Stopped" with Cancel. The Claude
+  connector's `prepare_payment` and `request_payment` are one payment only.
+- **Integrators (Bitdrum) must run their own payments** with `runNow`
+  (trigger = payer), as `remittances.send` already does. A schedule they
+  create and leave is never run once the flag is unset.
+- Not yet changed:
+  - the SDK's recurring API, `/agent`, the docs, the skills and the ERC-8004
+    registration all still describe schedules;
+  - the agent wallets' spending stays, by decision.
+
 ## Two rails
 
 `Direct` forwards the funding asset itself — sender funds USDT, USDC, USDm (formerly cUSD) or USA₮ and
@@ -295,6 +354,9 @@ USDC, USDm and USA₮ show "No supported swap pairs" there. Without `chainId`
 the app opens on BNB Smart Chain. On the web home screen cNGN always has a tile, with
 "Get cNGN" (Textile swap USDT→cNGN) and "Withdraw to bank"
 (`app.textilecredit.com/s/sell?chainId=42220`, Textile's Withdraw NGN).
+
+**Superseded for one-off payouts on 2026-12-10: see "Naira to a bank —
+Paycrest" below.** What follows still holds for Textile.
 
 **Recipients cash out to their own bank, never to a sender's choice of
 account (Textile, 2026-10-15, `docs/textile-ramp-answers.md`).** Busha and
@@ -361,6 +423,71 @@ when added. `unitsPerUsd` is 18, 950 and 3 (open.er-api: 18.67, 989, 3.45,
 rounded down). wCOP went from 3,200 to 3,100 the same day: the peso had
 gained to 3,143, so its cap allowed $1,018. Ripio's ramp refuses automated
 reads, so whether it ramps the three on Celo wasn't checked.
+
+## Naira to a bank — Paycrest (live 2026-12-10)
+
+A sender pays naira into any Nigerian bank account, once, from their own
+wallet, in MiniPay too. Paycrest (KYB done, key `PAYCREST_API_KEY`) creates
+the order and its provider pays the bank. `app/naira` is the screen,
+`naira-payout` the function and `_shared/paycrest.ts` the logic
+(`paycrest.test.ts`).
+
+- **One-off only, by decision.** Every Paycrest order has its own deposit
+  address, valid for minutes, and V5 pins one destination per schedule for
+  good. A recurring naira payout needs a new contract that calls Paycrest's
+  on-chain Gateway. That's not built.
+- **Remesso holds nothing.**
+  - The wallet sends the order's exact `amountToTransfer` straight to its
+    `receiveAddress` (ERC-20 `transfer`).
+  - `refundAddress` is the sender row's wallet, which must be the wallet
+    connected (409 otherwise). A payout that can't be made, or a deposit
+    after expiry, comes back there.
+- **No address is shown.** The recipient is a bank account and the deposit
+  address is never rendered, so MiniPay's rules hold. In MiniPay only USDT
+  and USDC are offered; outside it, cNGN too.
+- **The name is the check.** `verify` asks the bank for the holder's name.
+  `create` asks again rather than trusting the browser. When Paycrest
+  answers "OK" with no name, the sender types it, and the screen says the
+  bank didn't confirm it. Only the masked number is stored.
+- **What Paycrest sends back is checked before the sender signs:** the
+  network, an address, a rate, and a total between the amount and 5% plus
+  one dollar's worth above it. Otherwise the order is `create_failed`.
+- **Metered** by `note_naira_payout_call`: 30 account checks and 10 orders per
+  session per day. Each costs our key, and an unmetered check answers
+  "whose account is this".
+- **Status only moves forward** (`nextStatus`). `validated` means the bank
+  was paid. `expired` → `refunded` is the one move out of a final status: a
+  late deposit comes back.
+- **The webhook is not load-bearing.** `reconcile-naira-payouts` (cron, every
+  2 min) asks `GET /v2/sender/orders/{id}` about every open order, and the
+  screen polls too. `paycrest-webhook` needs `PAYCREST_API_SECRET` and answers
+  503 without it, so Paycrest keeps retrying for 24h.
+- **Flags, both off by default:** `NAIRA_PAYOUTS_ENABLED` (backend, 403
+  before anything) and `NEXT_PUBLIC_ENABLE_NAIRA_PAYOUTS` (the screen, the
+  home button, the send form's chip). They are separate from the cNGN rail
+  flags, which stay off.
+- **Optional:** `NAIRA_PAYOUT_FEE_PERCENT` with `NAIRA_PAYOUT_FEE_ADDRESS` is
+  Paycrest's `senderFeePercent`, which is Remesso's cut. It is zero unless
+  set. `NAIRA_PAYOUT_MIN_USD` / `NAIRA_PAYOUT_MAX_USD` default to $1 and
+  $1,000.
+- **Paycrest on Celo, checked 2026-12-10:** USDT, USDC and cNGN (network fee
+  0.02 USDT, 28 cNGN). 448 NGN institutions, including OPay, PalmPay and
+  Moniepoint. USDT sold at ₦1,481.76. `/v2/verify-account` answers with
+  the name as a string.
+- **Deployed 2026-12-10:**
+  - the migration, the three functions, `PAYCREST_API_KEY` and
+    `NAIRA_PAYOUTS_ENABLED=1`;
+  - smoke-tested live: banks, a quote, the $1 floor, the reconcile pass and
+    the webhook's 503 without a secret.
+- **Paycrest gave no API secret,** so the webhook stays off and the cron is
+  the only path to "paid".
+- **Web live 2026-12-10** (flag on Vercel). **First real payout the same
+  day:** 2 USDT (2.02 sent with the network fee) to an OPay account at
+  ₦1,473.61, `settled`; deposit `0xa984c4f6…9dff`, settlement
+  `0x21c44265…d696`. Paycrest gave no `payment_reference` on it.
+- **Not yet done:**
+  - deciding whether a naira payout counts for first-payment rewards (it
+    doesn't now: `_shared/rewards.ts` reads `payment_events`).
 
 ## MiniPay: recipients are phone numbers — live 2026-10-11
 
@@ -430,8 +557,10 @@ triggers runs.
   after 1s; MiniPay's webview blocks the switch, so the request is lost and
   Self opens with nothing to approve (its "Deferred linking" screen).
   `window.open` does not get past it either. What works: copy the link, open
-  it in Chrome or Safari, approve, return to MiniPay. `IdentityCard` does
-  exactly that inside MiniPay. Do not "fix" it back to a direct button.
+  it in Chrome or Safari, approve, return to MiniPay. **Since 2026-12-11 Self
+  is web-only:** `IdentityCard` renders nothing in MiniPay, and the reward
+  sheet there asks for MiniPay's verified phone number instead, which already
+  counts as a person. On the web it is still a direct button.
 - Self's redirect after approval lands in the browser, not MiniPay — that is
   what `/verified` is for. Landing back inside MiniPay would need MiniPay's
   `link.minipay.xyz/browse` deeplink, which MiniPay provisions on request.
@@ -947,6 +1076,40 @@ refused unless `allow_repeat` is passed.
   state is keyed by chain and contract, so the next allowance contract starts
   its own scan.
 
+## First-payment rewards (built 2026-11-11, not yet deployed)
+
+`pay-rewards` (cron, every minute) pays a campaign's reward (first campaign
+`first-payment-2026-11`: 0.20 USDT to each verified person, no limit) to the
+wallet that made a person's first real payment. The token, amount and cap are
+a `reward_campaigns` row. The first campaign's `cap` is null (no limit): it
+runs until `active` is set false, and the wallet's balance is the real limit.
+A reward reserved while the wallet is empty waits and is paid on top-up. A
+number in `cap` limits it. No deploy needed for any of this.
+
+- **One per person, not per wallet.** A person is a MiniPay phone identity
+  (`FederatedAttestations.lookupIdentifiers` for MiniPay's issuer, a free
+  on-chain read) or a live Self nullifier. Unique per campaign on person,
+  wallet and qualifying payment; `reserve_reward` locks the campaign row, so
+  the cap can't be overrun.
+- **What qualifies** is `_shared/rewards.ts` (pinned by `rewards.test.ts`):
+  a final, unremoved `run` or `policy_payment` after the campaign started, of
+  any amount above zero (no minimum, by decision), to someone else; not our wallets
+  (`reward_exclusions`), not the same person, not two wallets paying each other.
+- **Its own key**, `REWARDS_PRIVATE_KEY` in `.env` (wallet `0xAF3B…9A35`,
+  the user's own, set 2026-11-11), holding only the budget and CELO for gas.
+  It takes the executor-lease row keyed by its own address for nonces, and
+  saves signed bytes before broadcast. A payout whose fate is unclear is
+  marked `failed` for a person to check on Celoscan, never re-signed.
+- **Who it looks at is the database's choice** (`reward_candidates`,
+  `20261111000002`): payers not yet rewarded or excluded, oldest first
+  payment first, 40 a pass. `reward_checks` remembers each payer looked at,
+  so one who earned nothing comes back only with a newer final payment or
+  after an hour. Before this, 40 payers who could never qualify sat at the
+  front and were looked up every pass, and nobody behind them was reached.
+  At most 5 payouts a pass, a pass a minute: ~7,200 a day.
+- One person could still earn twice with a MiniPay wallet and a separate
+  passport-verified wallet. Accepted at this size.
+
 ## The pre-flight agent — advice before a payment, never the payment
 
 `preflight` (cron `remesso-preflight`, every 30 min) first records the ARS and
@@ -1234,6 +1397,23 @@ every test it had and still had ways to pay twice and to stall a signer.
 - It answers 500 when `onPayment` throws, so Remesso retries with the same
   `webhook-id`.
 
+**Integrators' payments land in seconds, and name their request and invoice
+(2026-12-11).** Bitdrum's first schedules took up to five minutes: a schedule
+created outside the app waited for `sync-schedules` (every 5 min).
+- `_shared/adopt.ts` mirrors one schedule. `request-payment` `answer` and the
+  new `notify` action adopt it at once and wake `execute-due-runs` through
+  `invoke_edge_function` (the cron's own path), so a payment due now is sent
+  within seconds. `index-events` adopts from `ScheduleCreated` within a
+  minute; `sync-schedules` is the backstop. An empty `getSchedule` (a lagging
+  node) is never recorded as a skip.
+- Payment events (`payment-events`) and webhook payloads carry `requestId`
+  and `invoiceId`, read when built (`_shared/payment-links.ts`), never stored
+  on the event: a label must not move `seq` and re-send webhooks.
+- `payment_invoices` holds signed invoices registered with `request-payment`
+  `action: "invoice"` (`_shared/invoice.ts`; the recipient's signature is the
+  only authority). remesso-sdk's `invoices.create` registers; `invoices.register`
+  and `requests.notify` are new. Unpublished: the SDK release is the user's.
+
 **`request-payment`'s link carries `req=` since this phase.** The inbox already
 added it. Without it, a payer who paid from a shared link left the request
 unanswered.
@@ -1302,7 +1482,10 @@ every sender re-authorising, so it is a deliberate decision, not a default.
 
 ## Open blockers
 
-- **Regulatory — blocking for launch.** Instructing naira payouts to third
+- **Regulatory — blocking for launch.** (2026-12-10: the user chose to ship
+  one-off naira payouts through Paycrest, a KYB'd sender whose providers pay
+  the bank. Whether that settles the question for Remesso is still a lawyer's
+  call.) Instructing naira payouts to third
   parties is a money-transmission question. Needs a Nigerian fintech lawyer.
 - **cNGN account is not verified.** ₦100,000 + KYB, required before
   `redeemAsset` works at all.
@@ -1337,13 +1520,14 @@ every sender re-authorising, so it is a deliberate decision, not a default.
 ## Conventions
 
 **Icons are a self-hosted subset of Material Symbols Rounded**
-(`web/public/fonts/material-symbols-rounded.woff2`, about 43 KB, through
+(`web/public/fonts/material-symbols-rounded.woff2`, about 47 KB, through
 `components/Icon.tsx`). It holds only the glyphs the app uses. A name missing
-from the subset renders as its letters ("arrow_back"). To add one, re-fetch the
-subset with the full list:
+from the subset renders as its letters ("arrow_back"); that shipped on
+2026-12-11 for four new icons. The list is `web/scripts/material-symbols-icons.txt`.
+To add one, add it there and re-fetch the subset with the whole list:
 `https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,300..500,0..1,0&icon_names=<comma list>`
 (send a browser User-Agent to get woff2), then save the woff2 it points to over
-the file. Tokens are grouped for people by `lib/regions.ts` (Dollars, LatAm,
+the file, and bump `?v=` in `globals.css`. Tokens are grouped for people by `lib/regions.ts` (Dollars, LatAm,
 Nigeria), derived from `currency`. The design lives in Claude Design project
 `933d153d-0c34-44ad-864c-f7b9842415a5` ("Remesso Minimal").
 

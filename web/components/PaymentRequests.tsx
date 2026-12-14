@@ -5,8 +5,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAccount } from "wagmi";
 import { usePaymentRequests } from "@/lib/hooks";
 import { ensureSession, supabase } from "@/lib/supabase";
-import { buildPayLink } from "@/lib/payLink";
-import { everyLabel } from "@/lib/format";
 import type { PaymentRequest } from "@/lib/types";
 
 /// Requests from agents (or people) asking to be paid.
@@ -48,29 +46,9 @@ function RequestCard({ request: r }: { request: PaymentRequest }) {
   const queryClient = useQueryClient();
   const { address } = useAccount();
 
-  const terms = [
-    r.amount && r.token_symbol ? `${r.amount} ${r.token_symbol}` : r.amount,
-    r.interval_seconds ? everyLabel(r.interval_seconds) : null,
-    r.max_runs ? `${r.max_runs} times` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
-  // Rebuilt here rather than stored: the row holds the terms, and the link is
-  // one rendering of them. A stored URL would be a second copy to keep in step
-  // with a form whose parameters will change.
-  const href = buildPayLink("", {
-    to: r.to_address,
-    name: r.from_name ?? undefined,
-    amount: r.amount ?? undefined,
-    token: r.token_symbol ?? undefined,
-    every: r.interval_seconds ? String(r.interval_seconds) : undefined,
-    runs: r.max_runs ? String(r.max_runs) : undefined,
-    note: r.note ?? undefined,
-    // So the schedule the sender signs is reported against this request, and
-    // the requester can see it answered.
-    req: r.id,
-  });
+  const terms = r.amount && r.token_symbol ? `${r.amount} ${r.token_symbol}` : r.amount;
+  // The request's own page: what it is for, and Pay (once, from this wallet).
+  const href = `/r/${r.id}`;
 
   async function hide() {
     // A hide belongs to a session, so make sure there is one.
@@ -88,10 +66,10 @@ function RequestCard({ request: r }: { request: PaymentRequest }) {
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-[15px] font-medium text-ink">
-            {r.from_name || "An agent"}
+            {r.from_name || "Someone"}
           </p>
-          <p className="mono mt-0.5 truncate text-[12px] text-ink-3">
-            {r.to_address.slice(0, 10)}…{r.to_address.slice(-6)}
+          <p className="mt-0.5 text-[12px] text-ink-3">
+            {r.kind === "invoice" ? `Invoice${r.invoice_number ? ` ${r.invoice_number}` : ""}` : "Asks you to pay"}
           </p>
         </div>
         {terms && <span className="shrink-0 text-[13px] text-ink-2">{terms}</span>}
@@ -101,7 +79,7 @@ function RequestCard({ request: r }: { request: PaymentRequest }) {
 
       <div className="mt-3 flex items-center gap-2">
         <Link href={href} className="btn-soft btn-sm">
-          Review
+          Review and pay
         </Link>
         <button
           type="button"

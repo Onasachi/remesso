@@ -27,12 +27,20 @@
 /// The payer can answer too: `action: "decline"` with their own EIP-712
 /// signature turns a request down for everyone (see `_shared/request-decline.ts`).
 /// Hiding one in the app is per session and changes nothing here.
+///
+/// Speed (2026-12-11): a schedule that answers a request (`answer`), or that an
+/// integrator reports after creating it (`notify`), is mirrored at once and
+/// the executor woken, so a payment due now is sent within seconds. Before,
+/// it waited for `sync-schedules`, up to five minutes (`_shared/adopt.ts`).
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getAddress, parseAbi } from "npm:viem@2";
 import { publicClient } from "../_shared/celo.ts";
 import { DIRECT_TOKENS } from "../_shared/config.ts";
 import { ALLOWANCE, V5 } from "../_shared/deployments.ts";
 import { answerWithSchedule } from "../_shared/request-binding.ts";
+import { type Adopted, adoptWhenSeen, dueSoon, wakeExecutor } from "../_shared/adopt.ts";
+import { CELO } from "../_shared/config.ts";
+import { checkInvoice, verifyInvoice } from "../_shared/invoice.ts";
 import {
   checkDecline,
   DECLINE_DOMAIN,
@@ -43,7 +51,7 @@ import {
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
 };
 
@@ -57,17 +65,6 @@ const WEB = (Deno.env.get("WEB_ORIGIN") ?? "https://remesso.crackedstudios.xyz")
 
 /// Cadences the form can actually display. A request for a rhythm the picker
 /// does not offer would arrive as a form the sender cannot read or change.
-const CADENCE: Record<string, number> = {
-  week: 7 * 86400,
-  weekly: 7 * 86400,
-  fortnight: 14 * 86400,
-  fortnightly: 14 * 86400,
-  month: 30 * 86400,
-  monthly: 30 * 86400,
-  quarter: 90 * 86400,
-  quarterly: 90 * 86400,
-};
-
 /// How many live requests (pending, under 30 days old) one wallet may be shown
 /// before we stop accepting more. Not rate limiting for its own sake: an inbox
 /// somebody can fill with 500 rows is an inbox nobody opens, and the requests
@@ -92,20 +89,22 @@ Deno.serve(async (req) => {
     return json({
       name: "request-payment",
       description:
-        "Ask a Remesso sender to set up a recurring payment to your address. " +
-        "Advisory: it prefills their form. Only they can create the schedule.",
+        "Ask to be paid once, or send an invoice. It appears in the payer's Remesso inbox (when named) and has a page " +
+        "anyone with the link can pay from. Advisory: only the payer can pay it, in their own wallet.",
       method: "POST",
       input: {
-        payer: "the wallet address you are asking (required)",
+        payer: "the wallet address you are asking (optional: without it, anyone with the link can pay)",
         to: "the address you want paid (required)",
         amount: "decimal, e.g. \"5\" (optional)",
         token: `one of ${DIRECT_TOKENS.map((t) => t.symbol).join(", ")} (optional)`,
-        every: "week | fortnight | month | quarter (optional)",
-        runs: "how many payments (optional)",
         from: "who is asking, max 40 chars (optional)",
         note: "why, max 120 chars (optional)",
+        kind: "request | invoice (optional, default request)",
+        invoice: "with kind invoice (all optional): number (max 40), items [{ description, quantity, amount }] (max 20; " +
+          "amount per unit, decimal), dueDate (YYYY-MM-DD), payerName (max 60). With items, `amount` must equal their total.",
       },
-      returns: { id: "uuid", link: "a URL that opens their form prefilled" },
+      returns: { id: "uuid", link: "the request's page, where anyone with it can pay", prefill: "the pay form, filled in" },
+      oneOff: "Each request asks for one payment. Remesso makes no automated or recurring payments: the payer pays it themselves.",
       payment: { protocol: "none", note: "free — the money is on the paying side" },
       decline: {
         description:
@@ -128,9 +127,10 @@ Deno.serve(async (req) => {
         },
       },
       list: {
-        description: "The live requests addressed to a wallet: pending and under 30 days old. Each has a `reference` to put in a policy payment's memo.",
+        description: "With payer: the live requests addressed to a wallet (pending, under 30 days old). With to: the requests a " +
+          "wallet made, paid or not (180 days). Each has a `reference` to put in a policy payment's memo.",
         method: "POST",
-        input: { action: "list", payer: "the wallet address" },
+        input: { action: "list", payer: "the paying wallet", to: "or: the requesting wallet" },
       },
       status: {
         description:
@@ -146,6 +146,29 @@ Deno.serve(async (req) => {
           "A policy payment answers by carrying the request's reference in its memo instead.",
         method: "POST",
         input: { action: "answer", id: "the request id", schedule: "the on-chain schedule id", contract: `optional, default ${V5.address}` },
+        returns: {
+          payment: "sending (due now: the executor was woken and pays within seconds) | scheduled (due later) | not_runnable (with reason)",
+        },
+      },
+      invoice: {
+        description:
+          "Register a signed remesso-sdk invoice, so the payment that settles it carries its id (invoiceId) in " +
+          "payment events and webhooks. Only the recipient's signature is needed; registering twice is the same answer.",
+        method: "POST",
+        input: { action: "invoice", invoice: "the signed invoice: { version, domain, message, signature }" },
+        returns: { invoiceId: "the invoice's EIP-712 hash", reference: "what a policy payment carries as its memo", requestId: "or null" },
+      },
+      notify: {
+        description:
+          "Report a V5 schedule you just created, so a payment due now is sent within seconds instead of at the next " +
+          "five-minute scan. Call it right after createSchedule lands. Free, and safe to repeat: it reads the schedule " +
+          "from the chain and can't change what the sender signed.",
+        method: "POST",
+        input: { action: "notify", schedule: "the on-chain schedule id" },
+        returns: {
+          payment: "sending | scheduled | completed | not_runnable (with reason)",
+          note: "404 means this node hasn't seen the schedule yet: retry in a few seconds",
+        },
       },
     });
   }
@@ -162,20 +185,33 @@ Deno.serve(async (req) => {
   if (body.action === "list") return await list(body);
   if (body.action === "status") return await status(body);
   if (body.action === "answer") return await answer(body);
+  if (body.action === "notify") return await notify(body);
+  if (body.action === "invoice") return await registerInvoice(body);
   if (body.action != null && body.action !== "request") {
-    return json({ error: "action must be list, status, answer or decline, or left out to make a request" }, 400);
+    return json({ error: "action must be list, status, answer, notify, invoice or decline, or left out to make a request" }, 400);
   }
 
-  const payer = String(body.payer ?? "");
+  // The payer is optional since 2026-12-11: an invoice shared by link alone
+  // can be paid from any wallet. Named, it reaches that wallet's inbox.
+  const payer = body.payer == null || body.payer === "" ? null : String(body.payer);
   const to = String(body.to ?? "");
   // Both at once. Answering only about the first means a caller with two
   // typos learns about them one round trip at a time.
   const bad = [
-    isAddress(payer) ? null : "payer",
+    payer === null || isAddress(payer) ? null : "payer",
     isAddress(to) ? null : "to",
   ].filter(Boolean);
   if (bad.length) {
     return json({ error: `${bad.join(" and ")} must be a wallet address`, invalid: bad }, 400);
+  }
+  if (payer && payer.toLowerCase() === to.toLowerCase()) {
+    return json({ error: "a request can't ask the same wallet to pay itself" }, 400);
+  }
+
+  // Remesso makes no automated payments (2026-12-11): a request asks for one
+  // payment, which the payer makes themselves.
+  if (body.every != null || (body.runs != null && Number(body.runs) !== 1)) {
+    return json({ error: "requests are for one payment: Remesso no longer makes recurring payments" }, 400);
   }
 
   const amount = body.amount == null ? null : String(body.amount).trim();
@@ -189,19 +225,15 @@ Deno.serve(async (req) => {
     return json({ error: `token must be one of ${DIRECT_TOKENS.map((t) => t.symbol).join(", ")}` }, 400);
   }
 
-  const every = body.every == null ? null : String(body.every).trim().toLowerCase();
-  const intervalSeconds = every ? CADENCE[every] ?? null : null;
-  if (every && !intervalSeconds) {
-    return json({ error: "every must be week, fortnight, month or quarter" }, 400);
-  }
-
-  const runs = body.runs == null ? null : Number(body.runs);
-  if (runs !== null && (!Number.isInteger(runs) || runs < 1 || runs > 9999)) {
-    return json({ error: "runs must be a whole number of payments" }, 400);
-  }
-
   const fromName = body.from == null ? null : String(body.from).trim().slice(0, 40) || null;
   const note = body.note == null ? null : String(body.note).trim().slice(0, 120) || null;
+
+  // An invoice: a request with an invoice's details. Unsigned, so MiniPay
+  // (which can't sign messages) can make one; its payment is what's on-chain.
+  const kind = body.kind == null ? "request" : String(body.kind);
+  if (kind !== "request" && kind !== "invoice") return json({ error: "kind must be request or invoice" }, 400);
+  const inv = invoiceFields(body, kind === "invoice", token?.decimals ?? 18, amount);
+  if ("error" in inv) return json({ error: inv.error }, 400);
 
   const { data, error } = await db
     .rpc("create_payment_request", {
@@ -209,11 +241,14 @@ Deno.serve(async (req) => {
       p_to: to,
       p_amount: amount,
       p_token_symbol: token?.symbol ?? null,
-      p_interval_seconds: intervalSeconds,
-      p_max_runs: runs,
       p_from_name: fromName,
       p_note: note,
       p_max_live: MAX_PENDING_PER_PAYER,
+      p_kind: kind,
+      p_invoice_number: inv.number,
+      p_items: inv.items,
+      p_due_date: inv.dueDate,
+      p_payer_name: inv.payerName,
     })
     .single<{ request_id: string | null; live: number }>();
 
@@ -241,8 +276,6 @@ Deno.serve(async (req) => {
   if (fromName) q.set("from", fromName);
   if (amount) q.set("amount", amount);
   if (token) q.set("token", token.symbol);
-  if (every && intervalSeconds) q.set("every", every);
-  if (runs) q.set("runs", String(runs));
   if (note) q.set("note", note);
   // The request itself, as the app's inbox links it: the form reports the
   // schedule it creates against it, and `confirm-schedule` decides from the
@@ -253,7 +286,10 @@ Deno.serve(async (req) => {
   return json({
     ok: true,
     id: data.request_id,
-    link: `${WEB}/schedules/new?${q.toString()}`,
+    // The request's own page: what it asks for, and a Pay button for whoever
+    // opens it. `prefill` is the older pay form, filled in from the same terms.
+    link: `${WEB}/r/${data.request_id}`,
+    prefill: `${WEB}/pay?${q.toString()}`,
     status: "pending",
     detail: "the payer decides. Nothing is authorised until they sign.",
   }, 201);
@@ -278,6 +314,7 @@ async function decline(body: Record<string, unknown>) {
     .maybeSingle();
   if (error) return json({ error: "could not read the request" }, 500);
   if (!row) return json({ error: "no such request" }, 404);
+  if (!row.payer_address) return json({ error: "this request names no payer, so there is nobody to decline it" }, 409);
 
   // The payer signs, or an agent the payer gave a live spending policy. An
   // agent holds a key where the person may not (MiniPay can't sign), and
@@ -335,21 +372,28 @@ const LIVE_MS = 30 * 86_400_000;
 /// the same definition the inbox and the cap use. Public, like the inbox:
 /// they are invoices addressed to that wallet.
 async function list(body: Record<string, unknown>) {
-  const payer = String(body.payer ?? "");
-  if (!isAddress(payer)) return json({ error: "payer must be a 0x address" }, 400);
-  const { data, error } = await db
-    .from("payment_requests")
-    .select("id, reference, to_address, amount, token_symbol, interval_seconds, max_runs, from_name, note, status, created_at")
-    .ilike("payer_address", payer)
-    .eq("status", "pending")
-    .gt("created_at", new Date(Date.now() - LIVE_MS).toISOString())
-    .order("created_at", { ascending: false })
-    .limit(20);
+  const payer = body.payer == null ? null : String(body.payer);
+  const to = body.to == null ? null : String(body.to);
+  if (payer !== null ? !isAddress(payer) : !(to !== null && isAddress(to))) {
+    return json({ error: "payer (requests to pay) or to (requests made) must be a 0x address" }, 400);
+  }
+  const cols = "id, reference, payer_address, to_address, amount, token_symbol, interval_seconds, max_runs, from_name, note, status, " +
+    "created_at, kind, invoice_number, due_date, payer_name, bound_schedule_id::text, bound_tx_hash";
+  // A payer sees what is still open; a requester sees everything they asked
+  // for in the last 180 days, paid or not.
+  const q = payer !== null
+    ? db.from("payment_requests").select(cols).ilike("payer_address", payer).eq("status", "pending")
+      .gt("created_at", new Date(Date.now() - LIVE_MS).toISOString())
+    : db.from("payment_requests").select(cols).ilike("to_address", to!)
+      .gt("created_at", new Date(Date.now() - 180 * 86_400_000).toISOString());
+  const { data, error } = await q.order("created_at", { ascending: false }).limit(payer !== null ? 20 : 50);
   if (error) return json({ error: "could not read requests" }, 500);
   return json({
-    requests: (data ?? []).map((r) => ({
+    requests: ((data ?? []) as unknown as Record<string, string | number | null>[]).map((r) => ({
       id: r.id,
       reference: r.reference,
+      kind: r.kind,
+      payer: r.payer_address,
       to: r.to_address,
       amount: r.amount,
       token: r.token_symbol,
@@ -358,6 +402,11 @@ async function list(body: Record<string, unknown>) {
       from: r.from_name,
       note: r.note,
       status: r.status,
+      // Answered by a payment (or a schedule that will be paid): `status` says how.
+      answered: Boolean(r.bound_schedule_id || r.bound_tx_hash),
+      invoiceNumber: r.invoice_number,
+      dueDate: r.due_date,
+      payerName: r.payer_name,
       createdAt: r.created_at,
     })),
   });
@@ -373,7 +422,8 @@ async function status(body: Record<string, unknown>) {
     .from("payment_requests")
     .select(
       "id, reference, payer_address, to_address, amount, token_symbol, interval_seconds, max_runs, status, created_at, " +
-        "bound_contract, bound_schedule_id::text, bound_tx_hash, signed_terms",
+        "bound_contract, bound_schedule_id::text, bound_tx_hash, signed_terms, " +
+        "from_name, note, kind, invoice_number, items, due_date, payer_name",
     )
     .eq("id", id.toLowerCase())
     .maybeSingle();
@@ -427,12 +477,23 @@ async function status(body: Record<string, unknown>) {
     };
   }
 
+  const { data: inv } = await db.from("payment_invoices").select("id").eq("request_id", String(row.id)).maybeSingle();
+
   return json({
     id: row.id,
     reference: row.reference,
+    invoiceId: inv?.id ?? null,
     status: expired ? "expired" : row.status,
+    kind: row.kind ?? "request",
     // Who was asked: a paying agent checks this is its own human's wallet.
-    payer: String(row.payer_address).toLowerCase(),
+    // Null for a request shared by link, which any wallet may pay.
+    payer: row.payer_address ? String(row.payer_address).toLowerCase() : null,
+    from: row.from_name ?? null,
+    note: row.note ?? null,
+    createdAt: row.created_at,
+    invoice: row.kind === "invoice"
+      ? { number: row.invoice_number ?? null, items: row.items ?? null, dueDate: row.due_date ?? null, payerName: row.payer_name ?? null }
+      : null,
     requested: {
       to: row.to_address,
       amount: row.amount,
@@ -476,11 +537,179 @@ async function answer(body: Record<string, unknown>) {
   try {
     const r = await answerWithSchedule(db, id, contract, schedule);
     if (!r.ok) return json({ error: r.reason }, r.code);
-    return json({ ok: true, id, status: r.status, signed: r.terms });
+    // The schedule answering is the one to pay, so mirror it and wake the
+    // executor now. Only the executor's own contract can be run from here.
+    const payment = contract.toLowerCase() === CELO.executor.toLowerCase()
+      ? await sendSoon(BigInt(schedule), `answer ${id}`)
+      : null;
+    return json({ ok: true, id, status: r.status, signed: r.terms, ...(payment ?? {}) });
   } catch (e) {
     console.error("request-payment: answer failed", (e as Error).message);
     return json({ error: "could not record the answer" }, 500);
   }
+}
+
+/// Record a signed invoice, so payments that settle it can name it. The
+/// recipient's signature is the authority: nobody else can attach an invoice
+/// to their request or their payments. With a request, the request must be
+/// the recipient's and ask for exactly the invoice's terms, once.
+async function registerInvoice(body: Record<string, unknown>) {
+  const c = checkInvoice(body.invoice);
+  if (!c.ok) return json({ error: c.error }, 400);
+  const inv = c.invoice;
+  if (!(await verifyInvoice(c))) return json({ error: "the invoice signature does not belong to its recipient" }, 401);
+
+  if (inv.requestId) {
+    const { data: r, error } = await db
+      .from("payment_requests")
+      .select("id, payer_address, to_address, amount, token_symbol, interval_seconds, max_runs")
+      .eq("id", inv.requestId)
+      .maybeSingle();
+    if (error) return json({ error: "could not read the request" }, 500);
+    if (!r) return json({ error: "the invoice names a request that doesn't exist" }, 404);
+    const token = DIRECT_TOKENS.find((t) => t.symbol === r.token_symbol);
+    const units = token && r.amount ? decimalUnits(String(r.amount), token.decimals) : null;
+    const same = r.to_address.toLowerCase() === inv.recipient && r.payer_address.toLowerCase() === inv.payer &&
+      token?.address.toLowerCase() === inv.token && units === inv.amount &&
+      r.interval_seconds == null && (r.max_runs == null || r.max_runs === 1);
+    if (!same) return json({ error: "the request differs from the invoice's payer, recipient, token, amount or one-off terms" }, 409);
+  }
+
+  const row = {
+    id: inv.id,
+    request_id: inv.requestId,
+    issuer: inv.issuer,
+    payer: inv.payer,
+    recipient: inv.recipient,
+    token: inv.token,
+    amount: inv.amount,
+    issued_at: new Date(inv.issuedAt * 1000).toISOString(),
+    expires_at: new Date(inv.expiresAt * 1000).toISOString(),
+  };
+  const { error } = await db.from("payment_invoices").insert(row);
+  if (error && error.code !== "23505") {
+    console.error("request-payment: invoice insert failed", error.message);
+    return json({ error: "could not record the invoice" }, 500);
+  }
+  if (error) {
+    // Already there: the same invoice is the same answer; another invoice
+    // for the same request is a conflict.
+    const { data: existing } = await db.from("payment_invoices").select("id").eq("id", inv.id).maybeSingle();
+    if (!existing) return json({ error: "another invoice is already registered for this request" }, 409);
+  }
+  return json({ ok: true, invoiceId: inv.id, reference: inv.reference, requestId: inv.requestId }, error ? 200 : 201);
+}
+
+/// "1.5" in base units of a token with `decimals`, or null if it has more.
+function decimalUnits(amount: string, decimals: number): string | null {
+  const m = /^(\d+)(?:\.(\d+))?$/.exec(amount.trim());
+  if (!m) return null;
+  const frac = (m[2] ?? "").replace(/0+$/, "");
+  if (frac.length > decimals) return null;
+  return (BigInt(m[1]) * 10n ** BigInt(decimals) + BigInt((frac + "0".repeat(decimals)).slice(0, decimals) || "0")).toString();
+}
+
+type Item = { description: string; quantity: number; amount: string };
+
+/// An invoice's details, checked. With items, the request's amount must be
+/// their total, so the invoice a payer reads is the amount they're asked for.
+function invoiceFields(
+  body: Record<string, unknown>,
+  isInvoice: boolean,
+  decimals: number,
+  amount: string | null,
+): { number: string | null; items: Item[] | null; dueDate: string | null; payerName: string | null } | { error: string } {
+  const raw = (body.invoice ?? {}) as Record<string, unknown>;
+  if (!isInvoice) {
+    if (body.invoice != null) return { error: "invoice details need kind: invoice" };
+    return { number: null, items: null, dueDate: null, payerName: null };
+  }
+  if (typeof raw !== "object" || Array.isArray(raw)) return { error: "invoice must be an object" };
+  const number = raw.number == null ? null : String(raw.number).trim().slice(0, 40) || null;
+  const payerName = raw.payerName == null ? null : String(raw.payerName).trim().slice(0, 60) || null;
+  let dueDate: string | null = null;
+  if (raw.dueDate != null && raw.dueDate !== "") {
+    dueDate = String(raw.dueDate);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate) || Number.isNaN(Date.parse(dueDate))) return { error: "invoice dueDate must be YYYY-MM-DD" };
+  }
+  let items: Item[] | null = null;
+  if (raw.items != null) {
+    if (!Array.isArray(raw.items) || raw.items.length > 20) return { error: "invoice items must be a list of at most 20" };
+    items = [];
+    let total = 0n;
+    for (const it of raw.items as Record<string, unknown>[]) {
+      const description = String(it?.description ?? "").trim().slice(0, 80);
+      const quantity = Number(it?.quantity ?? 1);
+      const each = String(it?.amount ?? "").trim();
+      if (!description) return { error: "each invoice item needs a description" };
+      if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10_000) return { error: "an item's quantity must be a whole number from 1" };
+      const units = decimalUnits(each, decimals);
+      if (units === null || BigInt(units) === 0n) return { error: `an item's amount must be a positive decimal with at most ${decimals} places` };
+      total += BigInt(units) * BigInt(quantity);
+      items.push({ description, quantity, amount: each });
+    }
+    if (items.length) {
+      const asked = amount ? decimalUnits(amount, decimals) : null;
+      if (asked === null || BigInt(asked) !== total) return { error: "amount must equal the total of the invoice items" };
+    } else {
+      items = null;
+    }
+  }
+  return { number, items, dueDate, payerName };
+}
+
+/// An integrator reporting a schedule it just created. Nothing here is taken
+/// on trust: the schedule is read from the chain, and a row only lets the
+/// executor find what the contract will run anyway. Unauthenticated, and needs
+/// no limit beyond that: each newly adopted schedule took an on-chain
+/// `createSchedule` to make, and a known one costs one indexed read.
+async function notify(body: Record<string, unknown>) {
+  const schedule = String(body.schedule ?? "");
+  if (!/^\d{1,78}$/.test(schedule) || BigInt(schedule) === 0n) return json({ error: "schedule must be an on-chain schedule id" }, 400);
+  if (body.contract != null && String(body.contract).toLowerCase() !== CELO.executor.toLowerCase()) {
+    return json({ error: `only schedules on ${CELO.executor} are run by Remesso's executor` }, 400);
+  }
+  const r = await sendSoon(BigInt(schedule), `notify #${schedule}`);
+  if (r.payment === "unseen") {
+    return json({ error: "this node hasn't seen that schedule yet: retry in a few seconds", schedule }, 404);
+  }
+  if (r.payment === "error") return json({ error: "could not read the schedule", schedule }, 502);
+  return json({ ok: true, schedule, ...r });
+}
+
+/// Mirror a schedule now and, if it is due, wake the executor so it is paid
+/// within seconds. What the caller is told: `sending` (due now), `scheduled`
+/// (mirrored, due later, or already known and waiting), `completed` (every
+/// payment made), or `not_runnable`.
+async function sendSoon(id: bigint, why: string): Promise<{ payment: string; reason?: string; nextRunAt?: string }> {
+  const a: Adopted = await adoptWhenSeen(db, id);
+  if (a.unseen) return { payment: "unseen" };
+  if (a.error) return { payment: "error" };
+  if (a.skipped) return { payment: "not_runnable", reason: a.skipped };
+  if (a.known) {
+    // Mirrored already (the app's confirm, an earlier notify, index-events).
+    // Wake anyway when it is due and unpaid: an answer that arrives first is
+    // the moment the payer is waiting for it.
+    const { data } = await db
+      .from("schedules")
+      .select("next_run_at, status")
+      .ilike("executor_address", CELO.executor)
+      .eq("onchain_id", String(id))
+      .maybeSingle();
+    const due = data?.status === "active" && data.next_run_at && Date.parse(data.next_run_at) <= Date.now() + 60_000;
+    if (due) {
+      await wakeExecutor(db, why);
+      return { payment: "sending" };
+    }
+    if (data?.status === "active") return { payment: "scheduled" };
+    if (data?.status === "completed") return { payment: "completed" };
+    return { payment: "not_runnable", reason: `schedule is ${data?.status ?? "unknown"}` };
+  }
+  if (dueSoon(a)) {
+    await wakeExecutor(db, why);
+    return { payment: "sending" };
+  }
+  return { payment: "scheduled", nextRunAt: a.nextRunAt };
 }
 
 const json = (b: unknown, status = 200) =>

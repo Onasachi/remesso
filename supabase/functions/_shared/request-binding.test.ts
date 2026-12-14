@@ -130,3 +130,11 @@ Deno.test("answering again with the schedule that already answers: the first ans
   const r = await answerWithSchedule(fakeDb({ payment_requests: answered }), request.id, schedule.contract, "9");
   assertEquals(r, { ok: true, status: "accepted", terms: { changed: [] } });
 });
+
+Deno.test("a request shared by link names no payer: any wallet's payment answers it, the other rules still hold", () => {
+  const open = { ...request, payer_address: null };
+  const stranger = "0x2dd6ac02941ae011103c75ba0a0936380f767105";
+  assertEquals(judge(open, { ...schedule, from: stranger }).ok, true);
+  assertEquals(judge(open, { ...schedule, from: stranger, to: stranger }).ok, false);
+  assertEquals(judge(open, { ...schedule, from: stranger, at: "2020-01-01T00:00:00Z" }).ok, false);
+});

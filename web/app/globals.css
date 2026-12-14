@@ -3,15 +3,17 @@
 @tailwind utilities;
 
 /* Icons: Material Symbols Rounded, self-hosted like the text fonts — a subset
-   holding only the glyphs the app uses (public/fonts, ~43 KB). Adding an icon
-   means re-fetching the subset with its name in `icon_names`; a name missing
-   from it renders as its own letters, which is how a missed one shows. */
+   holding only the glyphs the app uses (public/fonts, ~47 KB). Adding an icon
+   means adding its name to web/scripts/material-symbols-icons.txt, re-fetching
+   the subset with that whole list in `icon_names`, and bumping `?v=` below so
+   cached copies are replaced. A name missing from it renders as its own
+   letters, which is how a missed one shows. */
 @font-face {
   font-family: "Material Symbols Rounded";
   font-style: normal;
   font-weight: 300 500;
   font-display: block;
-  src: url("/fonts/material-symbols-rounded.woff2") format("woff2");
+  src: url("/fonts/material-symbols-rounded.woff2?v=2") format("woff2");
 }
 
 /* Palette as OKLCH channels; tailwind.config.ts wraps them in oklch() so

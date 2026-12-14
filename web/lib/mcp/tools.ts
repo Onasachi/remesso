@@ -102,13 +102,12 @@ const HOW_TO_OPEN =
 export function remessoTools(origin: string): Tool[] {
   const prepare: Tool = {
     name: "prepare_payment",
-    title: "Prepare a payment or schedule",
+    title: "Prepare a payment",
     description:
-      "Prepare a payment for the user to sign in their own wallet: one payment now, or a recurring schedule " +
-      "(e.g. 20 USDT to their mother every month, 12 times). Returns a link to a prefilled Remesso form; nothing " +
-      "is sent until the user opens it, checks it and approves in their wallet. The first payment goes out within " +
-      "about a minute of signing, and Remesso's agent sends the rest on schedule, unchanged, until the schedule " +
-      "ends or the user cancels. Always read the recipient address and amount back to the user before giving the link.",
+      "Prepare one payment for the user to sign and send in their own wallet, now. Remesso makes no recurring or " +
+      "automatic payments: each payment is sent by the user. Returns a link to a prefilled Remesso Pay screen; " +
+      "nothing is sent until the user opens it, checks it and approves in their wallet. Always read the recipient " +
+      "address and amount back to the user before giving the link.",
     inputSchema: {
       type: "object",
       properties: {
@@ -119,8 +118,7 @@ export function remessoTools(origin: string): Tool[] {
           enum: DIRECT_TOKENS.map((t) => t.symbol),
           description: "what the user pays with and the recipient receives (USA₮ may be written USAT)",
         },
-        payments: { type: "integer", minimum: 1, maximum: 520, default: 1, description: "how many payments; 1 for a one-off" },
-        every: { type: "string", enum: Object.keys(CADENCE), description: "how often, when payments > 1" },
+        payments: { type: "integer", minimum: 1, maximum: 1, default: 1, description: "always 1: Remesso makes no recurring payments" },
         recipient_name: { type: "string", maxLength: 40, description: "who is being paid, shown on the form" },
         note: { type: "string", maxLength: 120, description: "what it is for, shown on the form" },
       },
@@ -133,15 +131,10 @@ export function remessoTools(origin: string): Tool[] {
       const t = tokenBySymbol(a.token);
       if (!t) return refuse(`token must be one of ${DIRECT_TOKENS.map((x) => x.symbol).join(", ")}`);
       const payments = a.payments === undefined ? 1 : Number(a.payments);
-      if (!Number.isInteger(payments) || payments < 1 || payments > 520) return refuse("payments must be a whole number from 1 to 520");
-      const every = a.every === undefined ? undefined : String(a.every);
-      if (payments > 1 && (!every || !CADENCE[every])) return refuse(`a schedule of ${payments} payments needs every: ${Object.keys(CADENCE).join(", ")}`);
-      // A schedule lives a year at most (ScheduleLifetimeTooLong), and the form
-      // caps its end date at 364 days, so a longer one would be signed and then
-      // stop short of the payments it promised. The first payment is at signing.
-      if (payments > 1) {
-        const most = Math.floor((364 * 86400) / CADENCE[every!]) + 1;
-        if (payments > most) return refuse(`a Remesso schedule runs for a year at most: that is up to ${most} payments every ${every}. Prepare ${most} now and a new schedule later.`);
+      // Remesso makes no automated payments since 2026-12-11 (MiniPay
+      // declined them): one payment, sent by the user, each time.
+      if (payments !== 1 || a.every !== undefined) {
+        return refuse("Remesso no longer makes recurring payments: each payment is sent by the user, once. Prepare one payment now; the user can pay again later.");
       }
 
       let units: bigint;
@@ -170,11 +163,9 @@ export function remessoTools(origin: string): Tool[] {
         name: a.recipient_name ? String(a.recipient_name).slice(0, 40) : undefined,
         amount: String(a.amount).trim(),
         token: t.symbol,
-        every: payments > 1 ? every : undefined,
-        runs: String(payments),
         note: a.note ? String(a.note).slice(0, 120) : undefined,
       });
-      const cadence = payments > 1 ? `${intervalLabel(CADENCE[every!]).toLowerCase()}, ${payments} payments (${amt(units * BigInt(payments), t)} in total)` : "one payment";
+      const cadence = "one payment";
       const lines = [
         `Ready to sign: ${amt(units, t)} to ${to}${a.recipient_name ? ` (${String(a.recipient_name)})` : ""}, ${cadence}.`,
         `Each payment takes ${amt(units, t)} from the user's wallet; the recipient receives ${amt(units - fee, t)} after Remesso's ${Number(feeBps) / 100}% fee.`,
@@ -182,10 +173,8 @@ export function remessoTools(origin: string): Tool[] {
         HOW_TO_OPEN,
         `Open in MetaMask: ${openIn(url).metamask}`,
         `Open in Trust Wallet: ${openIn(url).trust}`,
-        "In the wallet: check the details, then approve two steps (allow the amount, then create the schedule).",
-        payments > 1
-          ? "The first payment goes out within about a minute; Remesso then sends each one on time without asking again. The user can pause or cancel any time in the Remesso app."
-          : "The payment goes out within about a minute of signing.",
+        "In the wallet: check the details, then sign the payment and send it (the first time, also allow the token).",
+        "It arrives as soon as the user sends it.",
       ];
       if (!t.miniPayVisible) lines.push(`MiniPay does not show ${t.symbol}: the recipient needs another Celo wallet to see it.`);
       return text(lines.join("\n"), {
@@ -196,8 +185,7 @@ export function remessoTools(origin: string): Tool[] {
         amountPerPayment: formatExact(units, t.decimals, 0),
         recipientReceives: formatExact(units - fee, t.decimals, 0),
         feeBps: Number(feeBps),
-        payments,
-        every: payments > 1 ? every : null,
+        payments: 1,
       });
     },
   };
@@ -297,34 +285,30 @@ export function remessoTools(origin: string): Tool[] {
     name: "request_payment",
     title: "Ask someone to pay you",
     description:
-      "Ask another wallet to pay the user on a schedule. Free. The request appears on the payer's Remesso home screen " +
-      "and comes with a prefilled link; only the payer can sign it, and nothing moves until they do.",
+      "Ask to be paid, once. Free. Returns a link anyone can pay from; when a payer is named, it also appears on " +
+      "their Remesso home screen. Only the payer can sign the payment, and nothing moves until they do.",
     inputSchema: {
       type: "object",
       properties: {
-        payer: { type: "string", description: "the 0x address being asked to pay" },
+        payer: { type: "string", description: "optional: the 0x address being asked to pay" },
         to: { type: "string", description: "the user's own 0x address, where the money should go" },
         amount: { type: "string" },
         token: { type: "string", enum: DIRECT_TOKENS.map((t) => t.symbol) },
-        every: { type: "string", enum: Object.keys(CADENCE) },
-        runs: { type: "integer", minimum: 1, maximum: 520 },
         from: { type: "string", maxLength: 40, description: "the user's name, as the payer will see it" },
         note: { type: "string", maxLength: 120 },
       },
-      required: ["payer", "to"],
+      required: ["to", "amount", "token"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     async run(a) {
-      const payer = address(a.payer, "payer");
+      const payer = a.payer ? address(a.payer, "payer") : null;
       const to = address(a.to, "to");
       const body = {
         payer,
         to,
         amount: a.amount,
         token: a.token ? tokenBySymbol(a.token)?.symbol : undefined,
-        every: a.every,
-        runs: a.runs,
         from: String(a.from ?? "Claude").slice(0, 40),
         note: a.note,
       };
@@ -335,7 +319,10 @@ export function remessoTools(origin: string): Tool[] {
       });
       const out = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       if (!res.ok) return refuse(`Remesso refused the request (${res.status}): ${JSON.stringify(out)}`);
-      return text(`Asked ${payer} to pay ${to}. It is on their Remesso home screen now; they decide.`, out);
+      return text(
+        `${payer ? `Asked ${payer} to pay ${to}; it is on their Remesso home screen now. ` : ""}Link to send them: ${String(out.link ?? "")}. They decide; nothing moves until they sign.`,
+        out,
+      );
     },
   };
 
