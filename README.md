@@ -442,9 +442,10 @@ Remesso is built by [Cracked Studios](https://www.crackedstudios.xyz/). The
 team works in the studio's [Bitbucket organization](https://bitbucket.org/crackedstudios/remesso),
 mirrored here on GitHub.
 
-- **Abdulsamad Sadiq**, founder.
+- **Abdulsamad Sadiq**, founder. X [@otaikisadiq](https://x.com/otaikisadiq).
 - **Onanike Samuel**, co-founder and engineer: the contracts, backend, SDK
-  and app. GitHub [@Onasachi](https://github.com/Onasachi).
+  and app. X [@oxeagleeyes](https://x.com/oxeagleeyes), GitHub
+  [@Onasachi](https://github.com/Onasachi).
 
 Remesso holds Self Agent ID 191, registered from a team member's passport, so
 a verified human stands behind the agent without disclosing who.
