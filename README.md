@@ -32,61 +32,24 @@ the payer's own key.
 
 Eleven tokens in eight currencies: USDT, USDC, USDm and USA₮; Ripio's wARS,
 wBRL, wCOP, wMXN, wCLP and wPEN; and cNGN. The recipient receives the token
-sent. And for Nigeria, naira straight into any bank account, through Paycrest.
+sent.
 
----
+Built for developers whose apps and agents pay or get paid. Bitdrum, Outbid
+and Trialoom build on it ([below](#for-developers-remesso-sdk)).
 
-## Every payment is sent by its payer
+### The stack
 
-Since 2026-12-11 Remesso makes **no automated payments**, anywhere. MiniPay
-does not permit them, and a payment layer people can trust should not need
-them. Remesso's own key sends nothing. Each payment is signed and sent by the
-person, app or agent that pays, when they choose to.
+| Layer | What it does | Used by |
+|---|---|---|
+| [`remesso-sdk`](https://www.npmjs.com/package/remesso-sdk) | Requests, signed invoices, payments that pay once per key, payment events, webhooks, receipt checks | Apps and agents, in TypeScript |
+| `RemessoAgentAllowance` | Spending caps a person grants an agent's key, enforced on-chain, with no owner and no admin | Agents spending a person's money |
+| `RemessoExecutorV5` | Moves the exact amount from payer to recipient and emits the proof | Every wallet-funded payment |
+| Payment events and webhooks | Read from the chain, tied to the request and invoice each payment answered, signed (Standard Webhooks) | The receiving side |
+| Agent wallet (MCP) | [`remesso-wallet`](https://www.npmjs.com/package/remesso-wallet) and the Claude plugin: an agent pays on its own, within its caps | Claude Code, Codex, Cursor |
+| Claude connector | `https://remesso.xyz/mcp`, added as a custom connector: prepares payments and requests for a person to sign | Claude's web and mobile apps |
+| x402 services | Pay-per-call data, priced in dollars, payable in nine currencies | Agents buying data |
+| Identity and discovery | ERC-8004 #9867 and #9879, Self Agent ID 191, [`agent.json`](https://remesso.xyz/.well-known/agent.json) | Agents finding and checking agents |
 
-Older schedules stay on-chain and show as "Stopped" in the app, with Cancel.
-
----
-
-## The app: requests, invoices and Pay
-
-[remesso.xyz](https://remesso.xyz), built first for MiniPay.
-
-- **Request money** (`/request/new`). Ask for an amount, with an optional
-  name and note. Name a payer and it lands in their inbox; name nobody and
-  whoever opens the link pays it.
-- **Invoices.** A request with a number, line items that add up to the amount,
-  and a due date. Unsigned, so they can be made in MiniPay too.
-- **Pay** (`/pay`, `/r/<id>`). One payment, sent in the payer's own wallet:
-  1. approve the token, only if the current approval is short;
-  2. `createSchedule` on `RemessoExecutorV5` for exactly one payment;
-  3. `runNow`, signed by the payer, which sends it.
-
-  The contract moves the money straight to the recipient, less a 0.25% fee.
-  A request is marked paid only from the payment on the chain.
-- **Naira to a bank** (`/naira`). Send USDT or USDC (cNGN too, outside
-  MiniPay) and the recipient's Nigerian bank account receives naira. The bank
-  confirms the account holder's name before you sign, and the wallet sends the
-  order's exact amount to Paycrest, whose provider pays the bank. Remesso holds
-  nothing; a payout that can't be made comes back to your wallet.
-- **First-payment rewards.** A verified person's first real payment to someone
-  else earns 0.20 USDT. A MiniPay verified phone number counts as a person; on
-  the web, a Self passport check does.
-
-### MiniPay
-
-Built to MiniPay's Mini App rules:
-
-- **It connects by itself.** No connect button inside MiniPay.
-- **Recipients are contacts or phone numbers, never addresses.** "Choose from
-  contacts" opens MiniPay's own picker, so no number leaves the phone. A typed
-  number is resolved through ODIS and FederatedAttestations, trusting only
-  MiniPay's issuer, and only a masked number is stored (`+234 706 ••• 1245`).
-- **No address is ever shown**, truncated or not.
-- **MiniPay's tokens only:** USDT, USDC, USDm and USA₮.
-- **No automated payments.**
-
-MiniPay declined the first submission because Remesso then ran recurring
-payments. The app has been rebuilt without them.
 
 ---
 
@@ -96,7 +59,7 @@ payments. The app has been rebuilt without them.
 npm install remesso-sdk viem
 ```
 
-TypeScript on viem, Celo mainnet. Version 0.3.2.
+TypeScript on viem, Celo mainnet. Version 0.3.3.
 
 ```ts
 import { createRemesso } from "remesso-sdk";
@@ -256,6 +219,17 @@ byte for byte to `@celo/attribution-tags`.
 
 ---
 
+## Every payment is sent by its payer
+
+Since 2026-12-11 Remesso makes **no automated payments**, anywhere. MiniPay
+does not permit them, and a payment layer people can trust should not need
+them. Remesso's own key sends nothing. Each payment is signed and sent by the
+person, app or agent that pays, when they choose to.
+
+Older schedules stay on-chain and show as "Stopped" in the app, with Cancel.
+
+---
+
 ## Deployed on Celo mainnet
 
 | | |
@@ -294,6 +268,52 @@ which `index-events` fills from the chain.
 
 ---
 
+## The reference app: remesso.xyz
+
+[remesso.xyz](https://remesso.xyz) shows the same stack working for people,
+built first for MiniPay. It uses the contracts and the request API that the
+SDK uses, so every request, invoice and payment made in it is one an agent
+could have made.
+
+- **Request money** (`/request/new`). Ask for an amount, with an optional
+  name and note. Name a payer and it lands in their inbox; name nobody and
+  whoever opens the link pays it.
+- **Invoices.** A request with a number, line items that add up to the amount,
+  and a due date. Unsigned, so they can be made in MiniPay too.
+- **Pay** (`/pay`, `/r/<id>`). One payment, sent in the payer's own wallet:
+  1. approve the token, only if the current approval is short;
+  2. `createSchedule` on `RemessoExecutorV5` for exactly one payment;
+  3. `runNow`, signed by the payer, which sends it.
+
+  The contract moves the money straight to the recipient, less a 0.25% fee.
+  A request is marked paid only from the payment on the chain.
+- **Naira to a bank** (`/naira`). Send USDT or USDC (cNGN too, outside
+  MiniPay) and the recipient's Nigerian bank account receives naira. The bank
+  confirms the account holder's name before you sign, and the wallet sends the
+  order's exact amount to Paycrest, whose provider pays the bank. Remesso holds
+  nothing; a payout that can't be made comes back to your wallet.
+- **First-payment rewards.** A verified person's first real payment to someone
+  else earns 0.20 USDT. A MiniPay verified phone number counts as a person; on
+  the web, a Self passport check does.
+
+### MiniPay
+
+Built to MiniPay's Mini App rules:
+
+- **It connects by itself.** No connect button inside MiniPay.
+- **Recipients are contacts or phone numbers, never addresses.** "Choose from
+  contacts" opens MiniPay's own picker, so no number leaves the phone. A typed
+  number is resolved through ODIS and FederatedAttestations, trusting only
+  MiniPay's issuer, and only a masked number is stored (`+234 706 ••• 1245`).
+- **No address is ever shown**, truncated or not.
+- **MiniPay's tokens only:** USDT, USDC, USDm and USA₮.
+- **No automated payments.**
+
+MiniPay declined the first submission because Remesso then ran recurring
+payments. The app has been rebuilt without them.
+
+---
+
 ## Repository
 
 ```
@@ -308,7 +328,7 @@ updates/            updates.remesso.xyz, the articles site.
 indexer/            Goldsky subgraph, read by the UI only.
 examples/           Agent-to-agent with the SDK.
 scripts/            End-to-end and fork tests, manifest and docs builders.
-web/                Next.js app, MiniPay-first, wagmi + viem.
+web/                The reference app (Next.js, MiniPay-first) and the Claude connector.
   app/request/, app/r/, app/pay/, app/naira/   Requests, invoices, Pay, naira payouts.
   app/mcp/          The Claude connector.
 supabase/
