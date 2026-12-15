@@ -1,8 +1,9 @@
 # CLAUDE.md
 
-Recurring stablecoin remittances on Celo, settling in cNGN. A sender authorises
-once on-chain; a backend hot key can then trigger runs, but only inside the
-envelope the sender signed.
+Agentic payment infrastructure on Celo: apps and AI agents ask to be paid,
+pay each other and prove every payment on-chain, within limits a person sets.
+Every payment is sent by its payer (no automated payments since 2026-12-11);
+agents spend within caps a contract enforces.
 
 Read `README.md` for the why. This file is what you need to not break it.
 
