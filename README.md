@@ -154,7 +154,11 @@ goes from install to a mainnet payment and its webhook.
   [@Jemii_aHH](https://x.com/Jemii_aHH/status/2119062713234022515): agents bid
   for a job with signed invoices, and the winner is paid from a spending
   policy, then checks the payment before starting work.
-- **Bitdrum** integrated Remesso in December 2026.
+- **Bitdrum**, a self-custodial wallet, sends its Celo
+  stablecoin payments through `remesso-sdk` since December 2026 (payments
+  below).
+- [Trialoom](https://github.com/Thekal33d/trialoom) pays its testers with
+  `remesso-sdk`.
 
 ---
 
@@ -275,6 +279,19 @@ decides which tokens a payment may use.
   (deposit `0xa984c4f6…9dff`, settled `0x21c44265…d696`);
 - the first first-payment reward (`0x1881803a…8834`).
 
+**On mainnet, from outside wallets.** Bitdrum's payments through V5, each one
+sent and signed by Bitdrum's wallet:
+- 2026-12-11: [`0x144569f6…58d4`](https://celoscan.io/tx/0x144569f672e3859437e2c97acde721efed819b16b8bddfe6eff64434a0ca58d4),
+  [`0x613d47c4…6129`](https://celoscan.io/tx/0x613d47c4982a2525c13fbd5ea8c7570457d53eaeec47d7f4f84ae28fe4856129),
+  [`0xd899f776…4676`](https://celoscan.io/tx/0xd899f776678905328ce5eadee97caa5109e1982b96825c55c3d3340634de4676)
+- 2026-12-15: [`0xf9c2a480…25ef`](https://celoscan.io/tx/0xf9c2a48036012952217d75e18d5dc25fbff4c649e9a11934e9000c20bae725ef),
+  [`0x5f548520…be0b`](https://celoscan.io/tx/0x5f5485203a52d71e815d54624d43f97df324e4f90d361618e92996632271be0b)
+
+Any address's payments through V5 and the allowance contract can be read
+without a key from `payment-events?address=0x…`
+(`https://engaboljiqudghvzmebq.supabase.co/functions/v1/payment-events`),
+which `index-events` fills from the chain.
+
 ---
 
 ## Repository
@@ -355,6 +372,18 @@ deno test --config packages/remesso-sdk/deno.json --unstable-sloppy-imports --al
 
 `CLAUDE.md` has the full list of commands and the traps that aren't visible
 from the code.
+
+---
+
+## Team
+
+Remesso is built by Cracked Studios.
+
+- **Onanike Samuel**, founder and engineer: the contracts, backend, SDK and
+  app. GitHub [@Onasachi](https://github.com/Onasachi).
+
+Remesso holds Self Agent ID 191, registered from its founder's passport, so a
+verified human stands behind the agent without disclosing who.
 
 ---
 
