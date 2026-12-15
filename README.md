@@ -58,7 +58,7 @@ are built on it.
 
 ## In production: Bitdrum
 
-Bitdrum, a self-custodial wallet that pays people and Nigerian banks, is an
+[Bitdrum](https://bitdrum.xyz/), a self-custodial wallet that pays people and Nigerian banks, is an
 integrator. Since 11 December 2026 its Celo stablecoin payments have run on
 Remesso's infrastructure through `remesso-sdk`, signed by Bitdrum's own wallet:
 Remesso holds none of its money or keys.
@@ -145,7 +145,7 @@ goes from install to a mainnet payment and its webhook.
 
 ### Built with it
 
-- **Bitdrum**, a self-custodial wallet, has sent its Celo stablecoin payments
+- [Bitdrum](https://bitdrum.xyz/), a self-custodial wallet, has sent its Celo stablecoin payments
   through `remesso-sdk` since December 2026
   ([its numbers](#in-production-bitdrum)).
 - [Outbid](https://github.com/JemIIahh/outbid), by
