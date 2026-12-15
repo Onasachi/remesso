@@ -34,8 +34,9 @@ Eleven tokens in eight currencies: USDT, USDC, USDm and USA₮; Ripio's wARS,
 wBRL, wCOP, wMXN, wCLP and wPEN; and cNGN. The recipient receives the token
 sent.
 
-Built for developers whose apps and agents pay or get paid. Bitdrum, Outbid
-and Trialoom build on it ([below](#for-developers-remesso-sdk)).
+Built for developers whose apps and agents pay or get paid. Bitdrum runs on
+it [in production](#in-production-bitdrum), and Outbid and Trialoom build on
+it.
 
 ### The stack
 
@@ -49,6 +50,32 @@ and Trialoom build on it ([below](#for-developers-remesso-sdk)).
 | Claude connector | `https://remesso.xyz/mcp`, added as a custom connector: prepares payments and requests for a person to sign | Claude's web and mobile apps |
 | x402 services | Pay-per-call data, priced in dollars, payable in nine currencies | Agents buying data |
 | Identity and discovery | ERC-8004 #9867 and #9879, Self Agent ID 191, [`agent.json`](https://remesso.xyz/.well-known/agent.json) | Agents finding and checking agents |
+
+---
+
+## In production: Bitdrum
+
+Bitdrum is a self-custodial wallet that pays people and Nigerian banks. Since
+11 December 2026 it sends its Celo stablecoin payments through `remesso-sdk`,
+signed by Bitdrum's own wallet: Remesso holds none of its money or keys.
+
+Bitdrum's totals on 15 December 2026, from its own dashboard:
+
+| | |
+|---|---|
+| Sent through Bitdrum | **$1,438**: 20 payments and 18 bank payouts, in dollars when each was made |
+| Paid to banks | **₦947,304** in 18 payouts |
+| Swapped | **775.95 USDT** in 26 swaps |
+| Wallets | **11**, 7 of them connected in the last 7 days |
+| Bitdrum's fees earned | **0.0777 USDT** and 1,390.76 cNGN |
+
+These are Bitdrum's totals for its whole wallet, not only what passed through
+Remesso's contracts. Its payments through RemessoExecutorV5 are on the chain:
+five so far, on 11 and 15 December, linked [below](#deployed-on-celo-mainnet).
+
+Its integration changed Remesso: an integrator's payment is now seen within
+seconds instead of minutes, and every payment event and webhook names the
+request and invoice it answered.
 
 
 ---
@@ -117,9 +144,9 @@ goes from install to a mainnet payment and its webhook.
   [@Jemii_aHH](https://x.com/Jemii_aHH/status/2119062713234022515): agents bid
   for a job with signed invoices, and the winner is paid from a spending
   policy, then checks the payment before starting work.
-- **Bitdrum**, a self-custodial wallet, sends its Celo
-  stablecoin payments through `remesso-sdk` since December 2026 (payments
-  below).
+- **Bitdrum**, a self-custodial wallet, sends its Celo stablecoin payments
+  through `remesso-sdk` since December 2026
+  ([its numbers](#in-production-bitdrum)).
 - [Trialoom](https://github.com/Thekal33d/trialoom) pays its testers with
   `remesso-sdk`.
 
