@@ -397,7 +397,9 @@ from the code.
 
 ## Team
 
-Remesso is built by Cracked Studios.
+Remesso is built by [Cracked Studios](https://www.crackedstudios.xyz/). The
+team works in the studio's [Bitbucket organization](https://bitbucket.org/crackedstudios/remesso),
+mirrored here on GitHub.
 
 - **Abdulsamad Sadiq**, founder.
 - **Onanike Samuel**, co-founder and engineer: the contracts, backend, SDK
