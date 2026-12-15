@@ -13,13 +13,16 @@ sets.**
 
 Agents can already hold a wallet. What they can't yet do is be trusted to pay:
 a retried call pays twice, a key can spend everything it holds, a transfer
-doesn't say what it paid for, and the chain answers late. Remesso is the layer
-that fixes that, live on Celo mainnet. Money never sits with Remesso: every
-payment moves straight from the payer's wallet to the recipient's, signed by
-the payer's own key.
+doesn't say what it paid for, and the chain answers late. Remesso is the
+infrastructure layer that fixes that, live on Celo mainnet: contracts, an SDK,
+an indexer with webhooks, and agent interfaces that apps and agents build on.
+It is non-custodial: every payment moves straight from the payer's wallet to
+the recipient's, signed by the payer's own key.
+
+Five primitives, one SDK:
 
 - **Ask.** A request or an invoice asks a wallet for an exact amount in one
-  token. It shows in the payer's app and comes with a link anyone can pay from.
+  token. Any app can show it to the payer, with a link anyone can pay from.
 - **Pay.** `remittances.send` pays it once per idempotency key, from the
   payer's wallet or from a spending policy. A retry never pays twice.
 - **Hear.** Remesso reads the payment from the chain, ties it to the request
@@ -30,12 +33,13 @@ the payer's own key.
   payment and per day, an expiry, and optionally only listed payees. A
   prompt-injected agent hits the same limits as an honest one.
 
-Eleven tokens in eight currencies: USDT, USDC, USDm and USA₮; Ripio's wARS,
-wBRL, wCOP, wMXN, wCLP and wPEN; and cNGN. The recipient receives the token
-sent.
+The contracts settle eleven tokens in eight currencies: USDT, USDC, USDm and
+USA₮; Ripio's wARS, wBRL, wCOP, wMXN, wCLP and wPEN; and cNGN. The recipient
+receives the token sent.
 
-Built for developers whose apps and agents pay or get paid. Bitdrum, Outbid
-and Trialoom build on it ([below](#for-developers-remesso-sdk)).
+Remesso is for developers whose apps and agents pay or get paid. Bitdrum
+integrates it [in production](#in-production-bitdrum), and Outbid and Trialoom
+are built on it.
 
 ### The stack
 
@@ -50,6 +54,32 @@ and Trialoom build on it ([below](#for-developers-remesso-sdk)).
 | x402 services | Pay-per-call data, priced in dollars, payable in nine currencies | Agents buying data |
 | Identity and discovery | ERC-8004 #9867 and #9879, Self Agent ID 191, [`agent.json`](https://remesso.xyz/.well-known/agent.json) | Agents finding and checking agents |
 
+---
+
+## In production: Bitdrum
+
+Bitdrum, a self-custodial wallet that pays people and Nigerian banks, is an
+integrator. Since 11 December 2026 its Celo stablecoin payments have run on
+Remesso's infrastructure through `remesso-sdk`, signed by Bitdrum's own wallet:
+Remesso holds none of its money or keys.
+
+Bitdrum's totals on 15 December 2026, from its own dashboard:
+
+| | |
+|---|---|
+| Sent through Bitdrum | **$1,438**: 20 payments and 18 bank payouts, in dollars when each was made |
+| Paid to banks | **₦947,304** in 18 payouts |
+| Swapped | **775.95 USDT** in 26 swaps |
+| Wallets | **11**, 7 of them connected in the last 7 days |
+| Bitdrum's fees earned | **0.0777 USDT** and 1,390.76 cNGN |
+
+These are Bitdrum's totals for its whole wallet, not only what passed through
+Remesso's contracts. Its payments through RemessoExecutorV5 are on the chain:
+five so far, on 11 and 15 December, linked [below](#deployed-on-celo-mainnet).
+
+Its integration shaped the infrastructure: every integrator's payment is now
+indexed within seconds instead of minutes, and every payment event and webhook
+names the request and invoice it answered.
 
 ---
 
@@ -59,7 +89,8 @@ and Trialoom build on it ([below](#for-developers-remesso-sdk)).
 npm install remesso-sdk viem
 ```
 
-TypeScript on viem, Celo mainnet. Version 0.3.3.
+The SDK is how apps and agents integrate the whole layer: TypeScript on viem,
+Celo mainnet, version 0.3.3.
 
 ```ts
 import { createRemesso } from "remesso-sdk";
@@ -112,20 +143,25 @@ The docs ship as `llms.txt`, each page as Markdown, and a `remesso-sdk` skill
 for coding assistants. [remesso.xyz/developers](https://remesso.xyz/developers)
 goes from install to a mainnet payment and its webhook.
 
-**Built with it**
+### Built with it
+
+- **Bitdrum**, a self-custodial wallet, has sent its Celo stablecoin payments
+  through `remesso-sdk` since December 2026
+  ([its numbers](#in-production-bitdrum)).
 - [Outbid](https://github.com/JemIIahh/outbid), by
   [@Jemii_aHH](https://x.com/Jemii_aHH/status/2119062713234022515): agents bid
-  for a job with signed invoices, and the winner is paid from a spending
-  policy, then checks the payment before starting work.
-- **Bitdrum**, a self-custodial wallet, sends its Celo
-  stablecoin payments through `remesso-sdk` since December 2026 (payments
-  below).
+  for a job with signed invoices. The winner is paid from a spending policy
+  and checks the payment on-chain before starting work.
 - [Trialoom](https://github.com/Thekal33d/trialoom) pays its testers with
   `remesso-sdk`.
 
 ---
 
 ## For agents
+
+The same infrastructure, exposed where agents run: an MCP wallet with on-chain
+limits, a connector for Claude's apps, paid services over x402, and an
+identity other agents can check on-chain.
 
 ### Claude plugin: an agent wallet with on-chain limits
 
@@ -145,6 +181,7 @@ enforces. **Stop** on the same page ends the policy at once.
 |---|---|
 | `wallet` | The agent's address, balances and readiness, with the one next step |
 | `await_setup` | Waits while the person sets the limits |
+| `link_policy` | Links a policy by id, checked on-chain (rarely needed) |
 | `limits` | What the agent may still spend now, read from the chain |
 | `pay` | Pays from your wallet within the policy, once per idempotency key |
 | `payment_requests` | Requests addressed to your wallet |
@@ -191,9 +228,11 @@ browser tab has no wallet.
 
 ### Paid services over x402
 
-Sold through Celo's facilitator, which pays the gas, so **the payer needs no
-CELO**. Each price is in dollars and payable in nine currencies: USDC, USD₮
-and USA₮, or Ripio's six wFIAT through Permit2.
+Remesso's own services show the x402 rails at work: an agent pays per call,
+with no account and no API key. They settle through Celo's facilitator, which
+pays the gas, so **the payer needs no CELO**. Each price is in dollars and
+payable in nine currencies: USDC, USD₮ and USA₮, or Ripio's six wFIAT through
+Permit2.
 
 | Service | Price | What it does |
 |---|---|---|
@@ -219,14 +258,16 @@ byte for byte to `@celo/attribution-tags`.
 
 ---
 
-## Every payment is sent by its payer
+## Non-custodial by design: every payment is sent by its payer
 
-Since 2026-12-11 Remesso makes **no automated payments**, anywhere. MiniPay
-does not permit them, and a payment layer people can trust should not need
-them. Remesso's own key sends nothing. Each payment is signed and sent by the
-person, app or agent that pays, when they choose to.
+As infrastructure, Remesso never moves money on anyone's behalf. Each payment is signed and sent
+by the person, app or agent that pays, when they choose to, and Remesso's own
+key sends nothing. An agent that pays a person's money does it within caps the
+person signed on-chain.
 
-Older schedules stay on-chain and show as "Stopped" in the app, with Cancel.
+Since 2026-12-11 there are **no automated payments** anywhere in Remesso.
+Older recurring schedules stay on-chain and show as "Stopped" in the app, with
+Cancel.
 
 ---
 
@@ -245,35 +286,35 @@ Older schedules stay on-chain and show as "Stopped" in the app, with Cancel.
 USA₮ and cNGN are 6dp. The contract's own allowlist (`directTokenAllowed`)
 decides which tokens a payment may use.
 
-**On mainnet, from our own test wallets:**
+**From our own test wallets:**
 - the first wallet-funded agent-to-agent payment (`0xafa1e88d…7e6b`);
 - the first peso payment (`0x4eaf6976…9cdc`) and the first x402 payment in
   wARS (`0xcff27a83…e846`);
 - the first naira bank payout, 2 USDT to an OPay account on 2026-12-10
   (deposit `0xa984c4f6…9dff`, settled `0x21c44265…d696`);
-- the first first-payment reward (`0x1881803a…8834`).
+- the first reward for a first payment (`0x1881803a…8834`).
 
-**On mainnet, from outside wallets.** Bitdrum's payments through V5, each one
-sent and signed by Bitdrum's wallet:
+**From outside wallets:** Bitdrum's payments through V5, each one sent and
+signed by Bitdrum's own wallet:
 - 2026-12-11: [`0x144569f6…58d4`](https://celoscan.io/tx/0x144569f672e3859437e2c97acde721efed819b16b8bddfe6eff64434a0ca58d4),
   [`0x613d47c4…6129`](https://celoscan.io/tx/0x613d47c4982a2525c13fbd5ea8c7570457d53eaeec47d7f4f84ae28fe4856129),
   [`0xd899f776…4676`](https://celoscan.io/tx/0xd899f776678905328ce5eadee97caa5109e1982b96825c55c3d3340634de4676)
 - 2026-12-15: [`0xf9c2a480…25ef`](https://celoscan.io/tx/0xf9c2a48036012952217d75e18d5dc25fbff4c649e9a11934e9000c20bae725ef),
   [`0x5f548520…be0b`](https://celoscan.io/tx/0x5f5485203a52d71e815d54624d43f97df324e4f90d361618e92996632271be0b)
 
-Any address's payments through V5 and the allowance contract can be read
-without a key from `payment-events?address=0x…`
-(`https://engaboljiqudghvzmebq.supabase.co/functions/v1/payment-events`),
-which `index-events` fills from the chain.
+Anyone can read an address's payments through V5 and the allowance contract,
+with no key:
+`https://engaboljiqudghvzmebq.supabase.co/functions/v1/payment-events?address=0x…`.
+`index-events` fills it from the chain.
 
 ---
 
 ## The reference app: remesso.xyz
 
-[remesso.xyz](https://remesso.xyz) shows the same stack working for people,
-built first for MiniPay. It uses the contracts and the request API that the
-SDK uses, so every request, invoice and payment made in it is one an agent
-could have made.
+[remesso.xyz](https://remesso.xyz) is a reference client of the
+infrastructure, built first for MiniPay. It uses the same contracts, request
+API and payment events as the SDK, so every request, invoice and payment made
+in it is one an app or agent could have made.
 
 - **Request money** (`/request/new`). Ask for an amount, with an optional
   name and note. Name a payer and it lands in their inbox; name nobody and
@@ -292,8 +333,8 @@ could have made.
   confirms the account holder's name before you sign, and the wallet sends the
   order's exact amount to Paycrest, whose provider pays the bank. Remesso holds
   nothing; a payout that can't be made comes back to your wallet.
-- **First-payment rewards.** A verified person's first real payment to someone
-  else earns 0.20 USDT. A MiniPay verified phone number counts as a person; on
+- **First-payment rewards.** Built on the payment events: a verified person's
+  first real payment to someone else earns 0.20 USDT. A MiniPay verified phone number counts as a person; on
   the web, a Self passport check does.
 
 ### MiniPay
@@ -310,7 +351,7 @@ Built to MiniPay's Mini App rules:
 - **No automated payments.**
 
 MiniPay declined the first submission because Remesso then ran recurring
-payments. The app has been rebuilt without them.
+payments. The app was rebuilt without them and will be resubmitted.
 
 ---
 
@@ -353,7 +394,7 @@ supabase/
 
 ---
 
-## Running it
+## Running your own instance
 
 ```bash
 cp .env.example .env                       # secrets; never commit
@@ -407,26 +448,3 @@ mirrored here on GitHub.
 
 Remesso holds Self Agent ID 191, registered from a team member's passport, so
 a verified human stands behind the agent without disclosing who.
-
----
-
-## Limits and open items
-
-- **The contracts are not audited by a person.** V5 and RemessoAgentAllowance
-  are live and have moved real payments. Keep agent limits small until an
-  audit.
-- **Naira payouts are one-off.** Each Paycrest order has its own deposit
-  address, so a recurring naira payout would need a new contract. Whether
-  sending naira to third parties needs a licence for Remesso is still a
-  question for a Nigerian lawyer.
-- **Not yet a listed MiniPay Mini App.**
-- **Some documents still describe schedules.** The SDK's recurring API, the
-  `/agent` document, parts of the docs and skills, and the ERC-8004
-  registration date from before 2026-12-11. A schedule created through them
-  is never run by Remesso; the payer runs each payment with `runNow`.
-- **Gas sets the floor.** A wallet-funded payment is up to three
-  transactions; a policy payment is one, about 90k gas.
-- **Sender identity in the app is a claim, not a proof.** MiniPay cannot sign
-  messages, so a wallet is bound to an anonymous session. It shows a payment
-  list and never moves money: the contract checks the signer for everything
-  that does.
