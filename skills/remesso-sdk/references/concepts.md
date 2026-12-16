@@ -1,6 +1,6 @@
 # Core concepts
 
-> Schedules, the executor, triggers, fees, agent policies, payment requests, payment events, finality and webhooks, and how they fit together.
+> Payments from a wallet, agent policies, fees, payment requests, signed invoices, payment events, finality, webhooks and receipts, and how they fit together.
 
 Source: https://docs.remesso.xyz/docs/concepts
 
@@ -12,38 +12,35 @@ Remesso runs on Celo mainnet (chain id `42220`) and nowhere else.
 
 Payments are in stablecoins and local-currency tokens: USDT, USDC, USDm and USA₮ (US dollars), Ripio's wARS, wBRL, wCOP, wMXN, wCLP and wPEN (Argentine, Colombian, Mexican and Chilean pesos, Brazilian reais and Peruvian soles), and cNGN (Nigerian naira). Tokens have different decimals: USDT has 6 and wARS has 18. The SDK takes amounts as decimal strings, like `"2.50"`, and returns base units as `bigint`. The full list is in [tokens and limits](./reference/tokens-and-limits.md).
 
-## Schedules: a payer signs once
+## Every payment is sent by its payer
 
-A **schedule** is a standing instruction a payer signs on-chain: this amount, to this address, this often, this many times. It lives in the `RemessoExecutorV5` contract, created with two transactions from the payer's wallet: an ERC-20 approval for the contract, then the schedule itself.
+Remesso holds no money and sends no payment on anyone's behalf. A payment moves in one of two ways:
 
-What the payer signs is final:
+- **From the payer's own wallet.** The payer signs and sends it.
+- **By an agent, within a policy.** A person signed limits for their agent's key once; the agent sends each payment, and the contract checks it against those limits.
 
-- **The recipient, the amount and the cadence never change.** Not by Remesso, not by the contract's owner, not by the payer. Cancelling is the only edit.
-- **It ends.** A schedule has a number of payments and an expiry, at most a year after it starts.
-- **It can be paused and resumed** by the payer, and **cancelled** for good.
-- **It spends through the approval.** Revoking the approval stops every future payment, so the payer always keeps a way out.
+Both go straight from the payer's wallet to the recipient. A payment is gone once it is sent: Remesso can't reverse it, and neither can the payer.
 
-A payment is gone once it is sent. Remesso can't reverse it, and neither can the payer.
+## Payments from a wallet
 
-## The executor sends each payment
+`remittances.send` with `funding: "wallet"` pays an exact amount once from the payer's own key. Under the hood it is a schedule in the `RemessoExecutorV5` contract, capped at one payment, that the payer creates and runs at once: three transactions (the schedule, an approval for this payment on top of any existing one, then `runNow`), all signed by the payer. The schedule pins the recipient, the amount and the token, and it expires within a day.
 
-Remesso's **executor** is a backend service with a key of its own. Every minute it finds schedules that are due and asks the contract to run them. The contract checks each request against what the payer signed. The executor pays the gas for each payment; the payer pays none after creating the schedule.
+- **The amount is what the recipient receives.** The payer sends it plus the fee.
+- **Each payment must be worth between 1 and 1,000 dollars**, or the same in local currency. The SDK refuses anything outside that before signing. See [fees, limits and gas](./guides/fees-and-gas.md).
+- **A retry with the same idempotency key continues the same payment.** It never creates a second one.
+- **"Not paid" is said only when the chain proves it.** A payment that can't be completed has its schedule cancelled first, and is reported as `refused` once the cancellation has landed. Until then it is `pending`.
 
-A few rules shape when a payment goes out:
+See [Build an agent-to-agent app](./guides/agent-to-agent.md).
 
-- **The first payment follows creation within minutes.** A schedule created in the Remesso app is known at once. One created anywhere else, such as with the SDK, is discovered by a sync that runs every five minutes.
-- **Each payment must be worth between 1 and 1,000 dollars**, or the same in local currency. A schedule outside those bounds is valid on-chain but the executor never runs it, so the SDK refuses one before you sign. See [fees, limits and gas](./guides/fees-and-gas.md).
-- **A payment that can't go out waits.** If the payer's balance or approval is short when a payment is due, the executor skips it, and it goes out once the payer tops up. Payments aren't caught up in a burst.
+### Recurring schedules
 
-## Triggers: bringing a payment forward
+The contract also holds recurring schedules, and `schedules.create` still creates one: this amount, to this address, this often, this many times. What the payer signs is final. Nobody can change the recipient, the amount or the cadence afterwards, and cancelling is the only edit.
 
-A payer can grant a **trigger**: an address allowed to bring the next payment forward. The payment is the same one, with the same recipient and amount. A trigger moves a payment earlier and never adds one. Granting `"remesso"` lets Remesso's executor do it, which is what makes `trigger-run` (a paid early send) usable for that schedule.
+**Remesso no longer sends scheduled payments.** Until 11 December 2026, Remesso's executor sent each payment of a schedule when it was due. It sends none now, so a schedule pays only when its payer, or a trigger the payer named, calls `runNow` on the contract for each payment. To be paid every month, ask for each payment with a request or an invoice, and have the payer or their agent pay it. See [Pay on a schedule](./guides/schedules.md).
 
 ## Fees
 
-Remesso takes **0.25% of each scheduled payment**, out of the payment and rounded up. When a payer sends 1 USDT, the recipient receives 0.9975. The fee is pinned in each schedule when it is signed. Agent payments carry no fee, and receiving costs nothing.
-
-When you want the recipient to get an exact amount, ask for it with `receive` and the SDK works out what to send. Payment requests work the same way: a requested amount is what the recipient receives.
+Remesso takes **0.25% of each payment from a wallet**, on top of the amount and rounded up: to deliver 1 USDT the payer sends 1.0025. The fee is pinned in the schedule when it is signed. Agent payments carry no fee, and receiving costs nothing.
 
 ## Agent policies: spending within limits
 
@@ -55,29 +52,33 @@ A **policy** lets a person's agent pay from the person's wallet, within limits t
 - optionally, a list of the only addresses the agent may pay;
 - a budget: the person's token approval for the allowance contract, shared by their policies for that token.
 
-The agent's key calls `pay` and pays its own gas. The contract refuses any payment outside the policy, and the person can revoke the policy at any time.
+The agent's key calls `pay` and pays its own gas. The contract refuses any payment outside the policy, and the person can revoke the policy at any time. `remittances.send` with `funding: "policy"` pays the same way.
 
 **Idempotency** keeps retries safe. Give each payment you intend an idempotency key, such as an invoice id. A retry with the same key reports the first attempt's outcome and never pays twice, even if the first attempt timed out after it was sent. Without a key, an identical payment within ten minutes is refused.
 
 ## Payment requests: asking to be paid
 
-A **payment request** asks a wallet to pay you: how much, in which token, how often. It costs nothing to send. It appears in the payer's Remesso inbox and comes with a link that opens their payment form filled in. A request can't move money: the payer still signs in their own wallet.
+A **payment request** asks a wallet to pay you once: how much and in which token. It costs nothing to send. It appears in the payer's Remesso inbox and comes with a link that opens their payment form filled in. A request can't move money: the payer still signs in their own wallet, or their agent pays it within a policy.
 
 A request has a state:
 
 | State | Meaning |
 |---|---|
 | `pending` | Waiting for the payer. Requests stay live for 30 days. |
-| `accepted` | A schedule or payment answered it on the requested terms. |
+| `accepted` | A payment answered it on the requested terms. |
 | `accepted_with_changes` | It was answered, but some terms differ from what was asked. |
 | `declined` | The payer, or their agent, turned it down with a signature. |
 | `expired` | Not answered in time. |
 
 **Accepted is not paid.** A request counts as paid only when a payment with a transaction is recorded against it.
 
+## Signed invoices
+
+A **signed invoice** carries exact terms the recipient signs (EIP-712): the payer, the amount, the token, an order id and an expiry. The payer checks the signature before paying, and only that invoice's own payment settles it. `invoices.create` also registers the invoice with Remesso, so the payment events and webhooks for its payment carry its `invoiceId`. See [Run an agent service in production](./guides/production-sdk.md).
+
 ## Payment events and finality
 
-Remesso's **indexer** reads the contracts every minute and records each payment as a **payment event**: payments sent on a schedule, schedules created, agent payments, and policies created or revoked. You can list them by address, or have them delivered as webhooks.
+Remesso's **indexer** reads the contracts every minute and records each payment as a **payment event**: payments from a wallet (`run`), schedules created, agent payments (`policy_payment`), and policies created or revoked. A payment that answered a request or settled a registered invoice carries its `requestId` or `invoiceId`. You can list events by address, or have them delivered as webhooks.
 
 Two fields matter most:
 
@@ -92,26 +93,30 @@ A **webhook** subscription sends an address's payment events to your HTTPS endpo
 
 Delivery is at least once: a failed delivery is retried with the same `webhook-id` for 24 hours. Deduplicate on that id.
 
+## Receipts: proof without trusting Remesso
+
+Events and webhooks come from Remesso's backend. Before you deliver something of value, check the payment on the chain yourself: `receipts.verify` reads the transaction's receipt and confirms the payer, the recipient, the token and the exact amount, paid through Remesso's contracts, and optionally that the block is finalized. It needs no key.
+
 ## Builder codes
 
-Celo credits on-chain activity to the app that caused it, through ERC-8021 attribution codes on each transaction. Every transaction the SDK sends carries Remesso's codes. Add your own **builder code** and it rides along too, including on every payment Remesso sends for the schedules your app creates. See [builder codes](./guides/builder-codes.md).
+Celo credits on-chain activity to the app that caused it, through ERC-8021 attribution codes on each transaction. Every transaction the SDK sends carries Remesso's codes. Add your own **builder code** and it rides along on every transaction your client sends, including the one that sends a payment. See [builder codes](./guides/builder-codes.md).
 
 ## Reads can lag behind writes
 
-Celo's public RPC is several nodes behind a load balancer. For a few seconds after a transaction lands, a read can come from a node that hasn't seen it. The SDK waits for things it has just created to become visible, and retries an answer to a request while the backend can't see the schedule yet. In your own code, expect a balance or a status read straight after a transaction to be a block behind, and read again.
+Celo's public RPC is several nodes behind a load balancer. For a few seconds after a transaction lands, a read can come from a node that hasn't seen it. The SDK waits for things it has just created to become visible, and retries an answer to a request while the backend can't see the payment yet. In your own code, expect a balance or a status read straight after a transaction to be a block behind, and read again.
 
 ## What is on-chain and what isn't
 
 | On-chain, enforced by contracts | Off-chain, run by Remesso |
 |---|---|
-| Schedules and everything they pin | The executor that sends due payments |
-| Agent policies and their limits | Payment requests and their states |
-| Every payment, and its recipient and amount | The indexer, payment events and webhooks |
+| Every payment, its recipient and its amount | Payment requests, their states and registered invoices |
+| What a payer signed for a schedule | The indexer, payment events and webhooks |
+| Agent policies and their limits | |
 
-The contracts are the authority. If Remesso's backend stopped, no schedule could pay more, pay someone else or pay earlier than its payer allowed; scheduled payments would simply wait until it came back. Agent payments go straight to the contract, so they keep working.
+The contracts are the authority. Payments go straight to them, so if Remesso's backend stopped, payers and agents could still pay; only requests, events and webhooks would stop until it came back. No part of Remesso's backend can make a payment larger, send it to someone else, or move money outside what a payer signed.
 
 ## Next steps
 
-- [Pay on a schedule](./guides/schedules.md)
+- [Build an agent-to-agent app](./guides/agent-to-agent.md)
 - [Agent payments](./guides/agent-payments.md)
 - [Payment requests](./guides/payment-requests.md)

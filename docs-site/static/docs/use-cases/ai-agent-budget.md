@@ -17,9 +17,11 @@ An AI agent that buys things for a person needs money it can spend, within limit
 
 - The setup from [Installation](../installation.md).
 - **The person:** a key holding the USDT the agent may spend, and a little CELO to sign the policy. With no CELO, the SDK pays that gas in USDT. The person can also set the policy up in the Remesso app at [remesso.xyz/agent-wallet](https://remesso.xyz/agent-wallet).
-- **The agent:** its own key, generated for this and holding nothing of value. Agent payments are signed before they're sent, so they need a local account (`privateKeyToAccount`). The agent's key pays its own gas, so keep a little CELO in it. The SDK wants twice a payment's gas in hand before it signs, about 0.05 CELO at 200 gwei. Alternatively, a little USDT of its own then pays the gas.
+- **The agent:** its own key, generated for this and holding nothing of value. Agent payments are signed before they're sent, so they need a local account (`privateKeyToAccount`). The agent's key pays its own gas, so keep a little CELO in it. Before it signs, the SDK wants a payment's gas plus a quarter in hand: about 0.03 CELO at 200 gwei. Alternatively, a little USDT of its own then pays the gas.
 
-Policy payments carry no fee: what the agent pays is what arrives. There's no per-payment minimum either: the executor's 1-dollar floor applies to schedules only.
+Policy payments carry no fee: what the agent pays is what arrives. There's no per-payment minimum either: the 1-dollar floor applies only to payments sent from a wallet.
+
+Remesso sends nothing on the agent's behalf. The agent decides when to pay, and each payment it makes is checked against the policy by the contract.
 
 ## Step 1: The person grants a policy
 
@@ -108,6 +110,16 @@ A pending payment resolves on the next call with its key. If the transaction is 
 
 `fileStore` keeps a record for 30 days, up to 1,000 of them. Use one process per file: the file isn't locked. The default store is memory, which only protects retries inside one process.
 
+### Paying something every period
+
+For a bill that repeats, such as a monthly API plan, the agent pays each period itself, on its own timer or when the period's request arrives. Put the period in the key, so a retry, or a timer that fires twice, pays once:
+
+```ts
+await agent.pay({ to: "0xShopWallet", amount: "3", token: "USDT", idempotencyKey: `api-plan:2027-01` });
+```
+
+The policy bounds what that can cost: `perPayment` and `perDay` cap each payment and each 24-hour window, and `days` ends it. A policy has no monthly cap, so the once-a-period rule is the agent's, through its keys.
+
 ## Step 3: Requests sent to the person
 
 Other people and agents can ask the person to pay with a payment request. The agent sees the person's inbox and can answer a one-off request, such as an invoice, from the policy:
@@ -124,7 +136,7 @@ await agent.requests.pay(requestId);
 await agent.requests.decline(requestId, { policyId });
 ```
 
-`requests.pay` pays only a request addressed to the policy's owner, from an active policy of the same token. Its idempotency key defaults to the request id, so paying the same request twice pays once. The memo carries the request's reference, so the requester sees it answered. A request for recurring payments asks for a schedule, which the person signs themselves.
+`requests.pay` pays only a request addressed to the policy's owner, from an active policy of the same token. Its idempotency key defaults to the request id, so paying the same request twice pays once. The memo carries the request's reference, so the requester sees it answered. Every request asks for one payment.
 
 ## Step 4: The person reviews and revokes
 

@@ -5,7 +5,9 @@ description: "One agent asks another to pay, gets paid from a wallet or a spendi
 
 One agent sells a service and another buys it. The seller asks to be paid, the buyer pays from its own wallet or from a spending policy a person gave it, and the seller checks the payment on the chain before it delivers. This guide builds both sides.
 
-The APIs on this page need `remesso-sdk` 0.3.0 or later.
+The APIs on this page need `remesso-sdk` 0.3.0 or later. Payment events and webhooks name the request and invoice a payment answered from 0.3.2.
+
+Remesso sends no payment for anyone. In both funding models below, the buying agent's own key signs and sends the payment, and the contracts hold it to the terms.
 
 ## Two ways to fund a payment
 
@@ -16,7 +18,7 @@ The APIs on this page need `remesso-sdk` 0.3.0 or later.
 
 In both, `amount` is what the seller receives: `amount: "1"` with `token: "USDT"` delivers exactly 1 USDT.
 
-A wallet payment is a [schedule](./schedules.md) with a single payment. The SDK creates it, approves the token and runs it at once: three transactions, about 370,000 gas together. A policy payment is one transaction, about 90,000 gas. Remesso indexes both, so requests, events and webhooks treat them the same way.
+A wallet payment is a [schedule](./schedules.md) with a single payment, which the buyer creates, approves and runs itself with `runNow`, in one `send`: up to three transactions, about 370,000 gas together. A policy payment is one transaction, about 90,000 gas. Remesso indexes both, so requests, events and webhooks treat them the same way.
 
 ## Create the clients
 
@@ -58,7 +60,7 @@ const invoice = await seller.requests.create({
 const requestId = invoice.id;
 ```
 
-A request moves no money, and anyone can create one. When the buyer needs proof that the seller asked, use a [signed invoice](./production-sdk.md#sign-an-invoice) instead. Recurring requests are for [schedules](./schedules.md); `remittances.send` pays one-off requests only.
+A request moves no money, and anyone can create one. It asks for one payment: Remesso refuses a request with `every`, or with `runs` above 1. When the buyer needs proof that the seller asked, use a [signed invoice](./production-sdk.md#sign-an-invoice) instead. `invoices.create` makes the request, signs it and registers the invoice, so the payment that settles it names the invoice too.
 
 ## 2. The buyer pays from its own wallet
 
@@ -141,7 +143,7 @@ With `finality: "finalized"` it also refuses until Celo has finalized the block,
 
 Before delivering, store `proof.eventId` under a unique constraint, in the same database transaction that marks the order fulfilled, so one payment can never fulfil two orders.
 
-[Payment events](./payment-events.md) and [webhooks](./webhooks.md) tell you when to check: something arrived. `verify` tells you it is the payment you expect.
+[Payment events](./payment-events.md) and [webhooks](./webhooks.md) tell you when to check: something arrived, with the `requestId` it answered and the `invoiceId` it settled, when there is one. `verify` tells you it is the payment you expect.
 
 ## Run the example
 

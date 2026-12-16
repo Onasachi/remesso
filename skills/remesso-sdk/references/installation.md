@@ -10,7 +10,7 @@ This page covers installing the SDK, the three ways to create a client, and how 
 
 - **Node 20 or later.** The SDK also runs in Deno through `npm:` specifiers.
 - **ES modules.** The package is ESM. In a Node project, set `"type": "module"` in `package.json` or use `.mjs` and `.mts` files. Node 20.19 and 22.12 or later can also `require()` it from CommonJS.
-- **viem 2.21 or later** as a peer dependency. The SDK signs and reads through viem, and accepts viem accounts and clients.
+- **viem 2.57.7 or later** (viem 2) as a peer dependency. The SDK signs and reads through viem, and accepts viem accounts and clients.
 - **Celo mainnet.** The SDK refuses to sign on any other chain. There is no testnet.
 
 ## Install
@@ -39,12 +39,16 @@ yarn add remesso-sdk viem
 import { createRemesso } from "npm:remesso-sdk";
 ```
 
-The package has two entry points:
+The package has these entry points:
 
 | Import | For |
 |---|---|
-| `remesso-sdk` | Everything that runs anywhere: the client, webhook verification, token and fee helpers. |
-| `remesso-sdk/node` | Node only: `fileStore` (agent payment records on disk), `safeFetchText` and `toNodeListener`. |
+| `remesso-sdk` | Everything that runs anywhere: the client, webhook verification, invoices, token and fee helpers. |
+| `remesso-sdk/node` | Node only: `fileStore` and `fileRemittanceStore` (payment records on disk), `safeFetchText` and `toNodeListener`. |
+| `remesso-sdk/postgres` | Shared journals, a signing lock, jobs and a fulfilment inbox for several worker processes. See [production](./guides/production-sdk.md). |
+| `remesso-sdk/dev` | A local fork of Celo with an in-memory stand-in for Remesso's backend, for tests. Needs Foundry's `anvil`; `npx remesso-sdk dev` runs it from the command line. |
+| `remesso-sdk/signers` | `managedSigner`, for keys held by a signing service. |
+| `remesso-sdk/tools` | `createAgentTools`: the SDK as JSON-schema tools for a model. |
 
 ## Create a client
 
@@ -52,7 +56,7 @@ Every feature hangs off one client, created with `createRemesso`. What you pass 
 
 ### With a private key
 
-On a server, in a script or in an agent, give it a viem account. The client can then pay, create schedules, sign requests and subscribe to webhooks.
+On a server, in a script or in an agent, give it a viem account. The client can then pay from its wallet or a policy, sign invoices, create and answer requests and subscribe to webhooks.
 
 ```ts title="client.ts"
 import { createRemesso } from "remesso-sdk";
@@ -67,7 +71,7 @@ console.log(remesso.address); // the account's address
 
 ### With a browser wallet
 
-In a web app, pass the user's own wallet as a viem wallet client on Celo. The user approves each transaction in their wallet. Agent payments are the exception: they are signed before they are sent, so they need a local account like the one above.
+In a web app, pass the user's own wallet as a viem wallet client on Celo. The user approves each transaction in their wallet. Payments the SDK sends (`remittances.send`, `pay` and `invoices.pay`) are the exception: each transaction is saved before it is broadcast, so a retry pays once, and that needs a local account like the one above. In a browser, the client creates requests, declines them, reads events and checks payments.
 
 ```ts title="browser.ts"
 import { createRemesso } from "remesso-sdk";
@@ -84,16 +88,15 @@ const remesso = createRemesso({ walletClient: wallet });
 
 ### Read-only
 
-Without an account, the client reads: schedules, policies, requests, payment events and agents. Methods that need a signer throw a `no_account` error, and methods that default to "this account" need an address.
+Without an account, the client reads: payments on the chain (`receipts.verify`), policies, schedules, requests, payment events and agents. Methods that need a signer throw a `no_account` error, and methods that default to "this account" need an address.
 
 ```ts title="reader.ts"
 import { createRemesso } from "remesso-sdk";
 
 const reader = createRemesso();
 
-const schedule = await reader.schedules.get(4);
-const { events } = await reader.events.list({ address: schedule.to, role: "to" });
-console.log(schedule.runsExecuted, "of", schedule.maxRuns, "payments sent;", events.length, "events");
+const { events } = await reader.events.list({ address: process.env.SHOP_ADDRESS!, role: "to" });
+for (const e of events) console.log(e.kind, e.amount, e.token, e.final ? "final" : "not final yet", e.txHash);
 ```
 
 ## Options
@@ -105,7 +108,8 @@ The options you will use most:
 | `account` | none | A viem account that signs. |
 | `walletClient` | none | A viem wallet client instead of an account. |
 | `rpcUrl` | `https://forno.celo.org` | A Celo mainnet RPC. The SDK checks it answers chain 42220 before signing anything. |
-| `store` | memory | Where agent payments are recorded so a retry pays once. Use `fileStore()` in production. |
+| `store` | memory | Where policy payments are recorded so a retry pays once. Use `fileStore()` or Postgres in production. |
+| `remittanceStore` | memory | Where payments from a wallet are recorded so a retry continues the same payment. Use `fileRemittanceStore()` or Postgres in production. |
 | `builderCodes` | none | Your own ERC-8021 codes. See [builder codes](./guides/builder-codes.md). |
 
 Every option is in the [client reference](./reference/client.md#createremessooptions).
@@ -115,8 +119,8 @@ Every option is in the [client reference](./reference/client.md#createremessoopt
 The SDK signs with whatever key you give it, and Remesso has no way to reverse a payment.
 
 - **Keep keys out of code.** Read them from the environment or a secrets manager, and never commit them.
-- **One key per role.** The wallet that pays on a schedule, the agent's key and the receiving address do different jobs. Keeping them apart limits what one leaked key can do.
-- **Hold only what you need.** A schedule spends through an ERC-20 approval, and an agent spends within its policy. Both are limits you set: keep them close to what you intend to pay.
+- **One key per role.** The wallet that pays, the agent's key and the receiving address do different jobs. Keeping them apart limits what one leaked key can do.
+- **Hold only what you need.** A payment from a wallet spends through an ERC-20 approval, and an agent spends within its policy. Both are limits you set: keep them close to what you intend to pay.
 - **The receiving key is optional.** Receiving needs only an address. You need its key only to subscribe to webhooks, answer or decline requests, or sign as that address.
 
 ## Check your setup
@@ -127,11 +131,11 @@ This reads the chain and Remesso's backend without signing anything:
 import { CHAIN_ID, createRemesso, EXECUTOR, FEE_BPS } from "remesso-sdk";
 
 const reader = createRemesso();
-console.log("chain", CHAIN_ID, "executor", EXECUTOR, "fee", FEE_BPS / 100, "%");
+console.log("chain", CHAIN_ID, "contract", EXECUTOR, "fee", FEE_BPS / 100, "%");
 console.log("rpc answers chain", await reader.publicClient.getChainId());
 ```
 
 ## Next steps
 
-- [Core concepts](./concepts.md): how schedules, the executor and finality fit together.
+- [Core concepts](./concepts.md): how payments, policies, requests and finality fit together.
 - [Quickstart](./quickstart.md): a first payment and its webhook.

@@ -1,155 +1,161 @@
 ---
-title: Pay a team on a schedule
+title: Pay a team every month
 sidebar_label: Payroll
-description: Sign one schedule per contractor so each receives an exact monthly amount, budget the total, check funding before payday, and stop a schedule when a contract ends.
+description: Grant a payroll job a capped policy from the company wallet, pay each contractor an exact amount on payday with a key per person per month, and check funding before payday.
 ---
 
-A small company pays its contractors every month in USDT. The work is repetitive: send each payment, get the amount right after fees, and check the money is there before payday. With Remesso the employer signs one schedule per contractor, once. Each person then receives the exact amount you name every month, and you only watch that the wallet stays funded.
+A small company pays its contractors every month in USDT. With Remesso the employer grants a payroll job a policy once: one token, a cap per payment and per day, a list of the only addresses it may pay, and an end date. On payday the job pays each contractor from the company wallet, and the contract refuses anything outside the policy.
 
-The same steps work for an employer's agent, running on the employer's key.
+Remesso doesn't run payroll for you. Your job runner (cron, a queue, an agent's timer) decides when payday is and runs the job. An idempotency key per contractor per month, such as `payroll:2027-01:designer`, makes sure a job that's retried, or runs twice, pays each person once.
 
 ## What you'll build
 
-- `payroll.ts` budgets the team's pay, checks the wallet can cover the first payday, and signs one schedule per contractor.
-- `before-payday.ts` checks every schedule's next payment is funded and approved.
-- A one-line cancel for when a contract ends.
+- `grant.ts`: the employer grants the payroll job's key a policy, once.
+- `payday.ts`: pays everyone this month's amount. Run it on payday.
+- `before-payday.ts`: checks the policy and the company wallet can cover payday.
 
 ## Prerequisites
 
-- The setup from [Installation](../installation.md), and the employer's key. It holds the USDT and signs each schedule.
-- A little CELO for gas: about 0.05 CELO per contractor, for an approval and a schedule. With no CELO, the SDK pays gas in USDT.
+- The setup from [Installation](../installation.md).
+- **The employer's key.** It holds the USDT and signs the policy, about 0.05 CELO of gas. With no CELO, the SDK pays that gas in USDT.
+- **A key for the payroll job**, generated for this and holding nothing of value. It signs each payment and pays its gas: keep a little CELO in it, or a little USDT of its own, which can pay gas instead.
 - Each contractor's wallet address. Receiving needs no gas and no balance. MiniPay shows USDT, so a contractor can use it.
 
 ```bash
-export EMPLOYER_KEY=0x…
+export EMPLOYER_KEY=0x… PAYROLL_KEY=0x… PAYROLL_ADDRESS=0x…
 ```
 
-## Limits that shape a payroll
+## Why a policy
 
-- **Each payment is 1 to 1,000 USDT before the fee.** After the 0.25% fee, a contractor can receive at most 997.50 USDT per payment. The SDK refuses anything outside that before signing. Other tokens have their own bounds: see [Tokens and limits](../reference/tokens-and-limits.md).
-- **A schedule lasts at most a year from signing.** With the first payday up to a month away, six monthly payments fit comfortably. Sign again for the next six. The SDK refuses a schedule whose payments don't fit.
-- **A month is 30 days.** Paydays drift against calendar dates, by a day or so each month.
-- **Each schedule is its own approval.** For every contractor the SDK sends two transactions: it adds that schedule's total to your USDT approval for the contract, then creates the schedule. The approval is the most that schedule can ever take.
+A policy payment carries no fee: what you pay is what arrives, and there is no minimum per payment. The payroll key never holds the money and can't move more than the policy allows:
 
-## Step 1: Budget and sign
+- **`perPayment`** caps each payment. Set it to the largest monthly pay.
+- **`perDay`** caps a fixed 24-hour window, starting at the window's first payment. Set it to the whole payday total, so every contractor fits in one run.
+- **`recipients`** are the only addresses it may pay, up to 50. Whether a policy has a list is fixed at creation; the employer adds or removes people later.
+- **`days`** ends it by itself, at most 365.
+- **`budget`** is added to the company's USDT approval for the allowance contract: the most this and its other USDT policies can spend together.
 
-Use `receive` so each contractor gets exactly the amount you name. The SDK adds the fee on top. `grossFor` does the same sum, so you can budget before signing anything.
+The employer can revoke it at any time, and no one can undo a revocation.
 
-```ts title="payroll.ts"
-import { writeFile } from "node:fs/promises";
-import { createRemesso, erc20Abi, FEE_BPS, formatAmount, grossFor, token, toUnits } from "remesso-sdk";
+If you'd rather sign every payday yourself, the employer's own key can send each payment with `funding: "wallet"` instead: the same loop, the 0.25% fee on top of each payment, and each payment between 1 and 1,000 USDT including the fee.
+
+## Step 1: Grant the policy
+
+```ts title="grant.ts"
+import { createRemesso } from "remesso-sdk";
 import { privateKeyToAccount } from "viem/accounts";
 
 const employer = createRemesso({
   account: privateKeyToAccount(process.env.EMPLOYER_KEY as `0x${string}`),
 });
-const usdt = token("USDT");
 
-/// Who gets paid, and what arrives each month after the fee.
-const team = [
-  { name: "Designer", wallet: "0xDesignerWallet", receive: "400" },
-  { name: "Developer", wallet: "0xDeveloperWallet", receive: "650" },
-];
-const runs = 6; // six months: sign again for the next six
-
-// What leaves your wallet each payday, and in all.
-const perPayday = team.reduce((sum, p) => sum + grossFor(toUnits(p.receive, usdt), FEE_BPS), 0n);
-const balance = await employer.publicClient.readContract({
-  address: usdt.address,
-  abi: erc20Abi,
-  functionName: "balanceOf",
-  args: [employer.address],
+const policy = await employer.policies.create({
+  agent: process.env.PAYROLL_ADDRESS!, // the payroll job's key, which signs each payment
+  token: "USDT",
+  perPayment: "650", // the largest monthly pay
+  perDay: "1050", // the whole payday: 400 + 650
+  days: 365,
+  budget: "3150", // three months of payroll; add more later
+  recipients: ["0xDesignerWallet", "0xDeveloperWallet"],
 });
-console.log(`each payday: ${formatAmount(perPayday, usdt)}; over ${runs} months: ${formatAmount(perPayday * BigInt(runs), usdt)}`);
-if (balance < perPayday) throw new Error(`the wallet holds ${formatAmount(balance, usdt)}: not enough for the first payday`);
-
-// The first payday: 09:00 UTC on the 1st of next month.
-const now = new Date();
-const payday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1, 9));
-
-const ids: Record<string, string> = {};
-for (const p of team) {
-  const s = await employer.schedules.create({
-    to: p.wallet,
-    receive: p.receive,
-    token: "USDT",
-    every: "month",
-    runs,
-    firstRunAt: payday,
-  });
-  ids[p.name] = s.id.toString();
-  console.log(`${p.name}: schedule #${s.id}, ${formatAmount(s.recipientGets, usdt)} a month from ${s.firstRunAt.toDateString()}`);
-  for (const w of s.warnings) console.log(`  note: ${w}`);
-}
-await writeFile("payroll.json", JSON.stringify(ids, null, 2));
+console.log(`policy #${policy.id}: https://celoscan.io/tx/${policy.hash}`);
 ```
 
-The wallet doesn't need the whole six months up front. Each payment is taken when it's due, so the balance only has to cover each payday as it comes.
+This sends two transactions: an approval, then the policy. The same can be done in the Remesso app at [remesso.xyz/agent-wallet](https://remesso.xyz/agent-wallet).
 
-## Step 2: Check before each payday
+## Step 2: Pay on payday
 
-One balance pays every schedule. `schedules.status` tells you whether the next payment of each schedule is covered on its own. The total check makes sure the balance covers everyone paid the same day.
+```ts title="payday.ts"
+import { createRemesso, RemessoError } from "remesso-sdk";
+import { fileStore } from "remesso-sdk/node";
+import { privateKeyToAccount } from "viem/accounts";
+
+const payroll = createRemesso({
+  account: privateKeyToAccount(process.env.PAYROLL_KEY as `0x${string}`),
+  store: fileStore("./state/payroll.json"), // a rerun pays each key once, even after a restart
+});
+const policyId = BigInt(process.env.POLICY_ID!);
+
+/// Who gets paid, and what arrives each month. No fee is taken.
+const team = [
+  { name: "designer", wallet: "0xDesignerWallet", amount: "400" },
+  { name: "developer", wallet: "0xDeveloperWallet", amount: "650" },
+];
+
+const month = new Date().toISOString().slice(0, 7); // "2027-01"
+let unfinished = 0;
+for (const p of team) {
+  try {
+    const r = await payroll.remittances.send({
+      funding: "policy",
+      policyId,
+      to: p.wallet,
+      amount: p.amount,
+      token: "USDT",
+      idempotencyKey: `payroll:${month}:${p.name}`, // one payment per person per month
+      memo: `pay ${month}`, // up to 32 bytes, recorded on-chain
+    });
+    if (r.status === "pending") unfinished++; // run again: the key continues it
+    console.log(`${p.name}: ${r.repeat ? "already paid" : r.status} ${r.sent} ${r.explorer}`);
+  } catch (e) {
+    if (!(e instanceof RemessoError && e.code === "refused")) throw e;
+    unfinished++; // over a cap, wallet short, or not on the list: nothing was signed
+    console.log(`${p.name}: refused, ${e.message}`);
+  }
+}
+if (unfinished) process.exitCode = 1; // so your job runner retries, or tells you
+```
+
+Run it on payday, for example from cron at 09:00 UTC on the 1st:
+
+```bash
+0 9 1 * * cd /srv/payroll && POLICY_ID=… npx tsx payday.ts >> payroll.log 2>&1
+```
+
+A rerun the same month skips everyone already paid (`repeat`), continues anyone `pending`, and pays only who is left. A refused payment signs nothing, so after a top-up the same key pays it.
+
+## Step 3: Check before payday
+
+`policies.get` reads the contract's view of the policy: `spendable` is the largest single payment it allows now, counting every limit at once, and `ownerBalance` and `ownerAllowance` are the company wallet's balance and its approval to the allowance contract.
 
 ```ts title="before-payday.ts"
-import { readFile } from "node:fs/promises";
-import { createRemesso, erc20Abi, formatAmount, token } from "remesso-sdk";
+import { createRemesso, formatAmount, token, toUnits } from "remesso-sdk";
 
 const reader = createRemesso(); // reading needs no key
 const usdt = token("USDT");
-const employer = process.env.EMPLOYER as `0x${string}`; // the employer's address
-const ids = JSON.parse(await readFile("payroll.json", "utf8")) as Record<string, string>;
+const total = ["400", "650"].reduce((sum, a) => sum + toUnits(a, usdt), 0n);
 
-const soon = Date.now() + 2 * 86_400_000;
-let dueSoon = 0n;
-for (const [name, id] of Object.entries(ids)) {
-  const [s, run] = await Promise.all([reader.schedules.get(id), reader.schedules.status(id)]);
-  if (s.cancelled || s.runsExecuted >= s.maxRuns) continue; // stopped, or done
-  if (run.nextRunAt.getTime() < soon) dueSoon += s.amountIn;
-  const problems = [
-    !s.active && "paused",
-    !run.funded && "the balance is below one payment",
-    !run.approved && "the approval is below one payment",
-  ].filter(Boolean);
-  console.log(`${name} #${id}: next payment ${run.nextRunAt.toDateString()}${problems.length ? `, PROBLEM: ${problems.join(", ")}` : ""}`);
-}
-
-const balance = await reader.publicClient.readContract({
-  address: usdt.address,
-  abi: erc20Abi,
-  functionName: "balanceOf",
-  args: [employer],
-});
-if (balance < dueSoon) console.log(`top up: ${formatAmount(dueSoon, usdt)} is due in the next two days, and the wallet holds ${formatAmount(balance, usdt)}`);
+const p = await reader.policies.get(BigInt(process.env.POLICY_ID!));
+const problems = [
+  !p.active && (p.revoked ? "the policy is revoked" : "the policy has expired"),
+  p.expiresAt.getTime() < Date.now() + 35 * 86_400_000 && `the policy ends ${p.expiresAt.toDateString()}: grant a new one`,
+  p.perDay < total && "perDay is below the payday total",
+  p.ownerBalance < total && `the wallet holds ${formatAmount(p.ownerBalance, usdt)}`,
+  p.ownerAllowance < total && `the approval left is ${formatAmount(p.ownerAllowance, usdt)}`,
+].filter(Boolean);
+console.log(`payday needs ${formatAmount(total, usdt)}${problems.length ? `. PROBLEM: ${problems.join("; ")}` : ": covered"}`);
 ```
 
-A payment that's due when the wallet is short doesn't fail for good. It waits, and goes out once the wallet is topped up, as long as the schedule hasn't expired.
+Each payment uses up approval as well as balance. When `ownerAllowance` runs low, the employer raises the approval with an ordinary ERC-20 `approve` to the allowance contract, or grants a fresh policy with a new `budget`.
 
-## Step 3: When a contract changes or ends
+## When the team changes
 
-Terms are fixed at signing. To pay someone a different amount, cancel their schedule and sign a new one. To stop paying, cancel:
+- **Someone joins:** add them to `team`, and add their address to the policy: `employer.policies.setRecipient(policyId, wallet, true)`. Raise `perPayment` or `perDay` if their pay doesn't fit, which means a new policy: limits are fixed at creation.
+- **A contract ends:** take them out of `team`, and off the policy with `setRecipient(policyId, wallet, false)`.
+- **A pay change:** change the amount in `team`. A new month means a new key, so nothing clashes.
+- **Stop payroll entirely:** `employer.policies.revoke(policyId)`. It takes effect at once.
 
-```ts
-await payer.schedules.cancel(scheduleId); // stops every future payment
-```
-
-Only the wallet that signed a schedule can cancel it. Cancelling leaves your token approval as it is: if nothing else needs it, lower it with an ordinary ERC-20 `approve` from your wallet.
-
-For a break, such as unpaid leave, pause instead and resume later:
-
-```ts
-await payer.schedules.setActive(scheduleId, false); // pause
-await payer.schedules.setActive(scheduleId, true); // resume
-```
+For your books, `events.list({ address: employerWallet, role: "from", kinds: ["policy_payment"] })` lists every payment made under the employer's policies, with its memo.
 
 ## Test it safely
 
-1. Put one contractor in `team`: a second wallet you control, with `receive: "1"`.
-2. Set `runs = 1` and leave out `firstRunAt`, so the payment is due at once.
-3. Give the employer wallet about 1.01 USDT and a little CELO, then run `payroll.ts`.
-4. A schedule created from code is found by Remesso within about five minutes, and paid within a minute of that. Run `before-payday.ts` before and after.
+1. Grant a small policy to a second wallet you control: `perPayment: "1"`, `perDay: "2"`, `days: 1`, `budget: "2"`.
+2. Put one contractor in `team`, with `amount: "0.50"`, and run `payday.ts`.
+3. Run it again: it answers `already paid`, and nothing new is sent.
+4. Run `before-payday.ts`, then revoke the policy.
 
 ## Where to go next
 
-- [Schedules](../guides/schedules.md): every option of `create`, and reading, pausing and cancelling.
-- [Fees and gas](../guides/fees-and-gas.md): `grossFor`, `netOf` and who pays gas when.
+- [Agent payments](../guides/agent-payments.md): policies, stores and what the policy refuses.
+- [Fees and gas](../guides/fees-and-gas.md): who pays gas when.
 - [Payment events](../guides/payment-events.md): a record of every payment for your accounts.

@@ -16,10 +16,15 @@ Released 14 December 2026. Documentation only: no code changed.
 
 Released 11 December 2026.
 
-- **Payments name their request and invoice.** Payment events (`events.list`) and webhook payloads carry `requestId` and `invoiceId` when the payment answered a request or settled a registered invoice.
+- **Payments name their request and invoice.** Payment events (`events.list`, `watch`, `waitFor`) and webhook payloads carry `requestId` and `invoiceId` when the payment answered a request or settled a registered invoice. Both fields are optional on the types.
 - **`requests.notify(scheduleId)`** tells Remesso about a schedule you just created, so it is seen in seconds instead of minutes. `requests.answer` now returns the payment's state too.
 - **`invoices.register`** registers a signed invoice with Remesso, so its payment is linked to it. `invoices.create` registers the invoice for you.
-- **Run your own payments.** Remesso no longer runs payments on a schedule: a schedule you create is paid when its payer calls `runNow`. `remittances.send` already does this.
+
+Changed in Remesso's service the same day, with no SDK release needed:
+
+- **Every payment is sent by its payer.** Remesso's executor no longer sends scheduled payments, and the paid early send (`trigger-run`) answers 410. A schedule you create pays only when its payer, or a trigger the payer named, calls `runNow` for each payment. `remittances.send` already does this for a payment from a wallet, so it is unchanged.
+- **Requests are for one payment.** `requests.create` with `every`, or with `runs` other than 1, is refused.
+- **Schedules created outside the Remesso app are seen within a minute**, or in seconds with `requests.notify` or `requests.answer`, instead of up to five minutes.
 
 ## 0.3.1
 

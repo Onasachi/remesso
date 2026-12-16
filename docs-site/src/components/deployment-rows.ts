@@ -88,23 +88,23 @@ export function contractRows(d: Deployment): { name: string; address: string; li
       name: "Executor key",
       address: v5.executor,
       linked: true,
-      note: "Remesso's hot key, which sends each payment when it is due. It pays gas and nothing else.",
+      note: "Remesso's executor key on V5. Since 2026-12-11 it sends no payments: every payment is sent by its payer.",
     },
     {
       name: "Trigger sentinel",
       address: v5.currentExecutorSentinel,
       linked: false,
-      note: "Grant this as a schedule's trigger to let Remesso's executor, whichever key it is at the time, bring a payment forward.",
+      note: "The contract's sentinel for whichever key is the executor. Remesso no longer runs payments, so granting it does nothing useful.",
     },
   ];
 }
 
 const ENDPOINTS: Record<string, string> = {
   agent: "The capability document: identity, chain, limits, prices and refusals. Free.",
-  "request-payment": "Payment requests: create, status, list, answer, decline. Free.",
+  "request-payment": "Payment requests and invoices: create, status, list, answer, notify, register an invoice, decline. Free.",
   "payment-events": "Every payment to or from an address, as Remesso's indexer reads it from the chain. Free.",
   webhooks: "Subscribe an address's payments to your endpoint, signed. Free.",
-  "trigger-run": "Bring one payment of a schedule forward, paid over x402.",
+  "trigger-run": "Retired on 2026-12-11: answers 410. Remesso no longer sends payments.",
   "rate-service": "USDT/NGN and USDC/NGN rates, paid over x402.",
   "latam-rate": "USD to wARS and wBRL rates, paid over x402.",
   "latam-route": "A route for delivering pesos or reais, paid over x402.",

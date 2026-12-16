@@ -1,23 +1,30 @@
 ---
-title: Pay on a schedule
-description: Create a schedule the payer signs once, read it back, and pause, resume or cancel it.
+title: Schedules
+description: What a schedule on the contract still does now that Remesso sends no payments, how to create one and send each payment yourself, and how to read, pause or cancel it.
 ---
 
-A schedule is a payment the payer signs once: a fixed amount, to a fixed address, on a fixed cadence. Remesso's executor sends each payment when it is due. This page covers creating a schedule with the SDK, checking on it, and managing it afterwards.
+A schedule is a mandate the payer signs once on `RemessoExecutorV5`: a fixed amount, to a fixed address, at most once per interval, for a set number of payments. This page covers creating one with the SDK, sending its payments, and managing it afterwards.
 
-After signing, nothing can change the recipient, the amount or the cadence: not Remesso, not the contract's owner, not the payer. The payer can pause, resume or cancel. Cancelling is the only edit.
+:::warning Remesso no longer sends scheduled payments
+Since 11 December 2026, Remesso sends no payment on anyone's behalf. Its executor runs no schedule, old or new, and the paid early send (`trigger-run`) answers `410 Gone`. A schedule pays only when its payer, or a trigger the payer named, calls `runNow` on the contract.
+
+- **To pay once**, use [`remittances.send`](./agent-to-agent.md) with `funding: "wallet"`. It creates a one-payment schedule and runs it at once, and a retry with the same key never pays twice.
+- **To be paid again and again**, send a [payment request](./payment-requests.md) or a [signed invoice](./production-sdk.md#sign-an-invoice) for each payment, or have the payer give your agent a [spending policy](./agent-payments.md).
+:::
+
+After signing, nothing can change the recipient, the amount or the cadence: not Remesso, not the contract's owner, not the payer. The payer can pause, resume, cancel, or change who may send a payment. Cancelling is the only edit to the terms.
 
 ## Before you start
 
 You need:
 
 - a client with an account that holds the token you pay in. See [Installation](../installation.md).
-- gas for two transactions, an approval and the schedule itself. CELO works for every token. With no CELO, USDT, USDC, USDm and USA₮ can pay their own gas. See [Fees, limits and gas](./fees-and-gas.md).
-- at least the executor's minimum per payment: the equivalent of 1 US dollar, such as 1 USDT or 1,500 wARS.
+- gas for each transaction: the approval, the schedule, and every payment you send. CELO works for every token. With no CELO, USDT, USDC, USDm and USA₮ can pay their own gas. See [Fees, limits and gas](./fees-and-gas.md).
+- at least the SDK's minimum per payment: the equivalent of 1 US dollar, such as 1 USDT or 1,500 wARS.
 
 ## Create a schedule
 
-`schedules.create` approves the contract for the schedule's total, creates the schedule, and returns its id. This program pays 5 USDT a month, twelve times:
+`schedules.create` approves the contract for the schedule's total, creates the schedule, and returns its id. This program sets up 5 USDT a month, twelve times, and names the payer's own address as the trigger, so the payer can send each payment:
 
 ```ts title="pay-monthly.ts"
 import { createRemesso, formatAmount } from "remesso-sdk";
@@ -33,9 +40,10 @@ const s = await payer.schedules.create({
   token: "USDT",
   every: "month",
   runs: 12,
+  trigger: payer.address, // who may call runNow: here, the payer
 });
 
-console.log(`schedule ${s.id}: ${formatAmount(s.recipientGets, s.token)} arrives each month`);
+console.log(`schedule ${s.id}: ${formatAmount(s.recipientGets, s.token)} arrives each time it is run`);
 console.log(`approval ${s.approveHash}, schedule ${s.hash}`);
 for (const w of s.warnings) console.warn(w);
 ```
@@ -45,7 +53,9 @@ Two transactions go out, in order:
 1. **An approval.** The SDK adds this schedule's total (here 60 USDT) to the approval you have already given the contract. It never replaces it, because another schedule may rely on it. Pass `approve: false` if you manage approvals yourself.
 2. **The schedule.** The SDK reads its id from the transaction's own `ScheduleCreated` log.
 
-Before either is signed, the SDK checks everything the contract or the executor would refuse. See [What the SDK refuses before signing](#what-the-sdk-refuses-before-signing).
+Nothing is paid yet. Each payment is a further transaction: see [Send each payment](#send-each-payment).
+
+Before either transaction is signed, the SDK checks everything the contract would refuse, and the per-payment range. See [What the SDK refuses before signing](#what-the-sdk-refuses-before-signing).
 
 ### Options
 
@@ -58,10 +68,12 @@ Before either is signed, the SDK checks everything the contract or the executor 
 | `every` | No | `"week"`, `"fortnight"`, `"month"`, `"quarter"`, or a number of seconds, at least 3,600. Default `"week"`, or the request's cadence. |
 | `runs` | Yes, unless `request` gives it | How many payments. |
 | `firstRunAt` | No | A `Date` for the first payment. Default: now. |
-| `trigger` | No | Who may bring a payment forward: `"remesso"` or an address. Default: nobody. |
-| `triggers` | No | How many early sends the trigger may make. Default: one per payment. |
+| `trigger` | No | An address that may call `runNow`: your own, or an agent's. Default: nobody, and then nobody can send a payment. |
+| `triggers` | No | How many payments the trigger may send ahead of their date. Default: one per payment. |
 | `request` | No | The id of a payment request this schedule answers. Its terms fill whatever you leave out. |
 | `approve` | No | `false` to skip the approval. Default: approve this schedule's total on top of what is already approved. |
+
+`trigger` also takes `"remesso"`, which names Remesso's executor. The executor no longer sends anything, so a schedule whose only trigger is `"remesso"` is never paid.
 
 ## Send an amount, or make an amount arrive
 
@@ -69,10 +81,10 @@ The 0.25% fee comes out of each payment. Choose which side of it you fix:
 
 ```ts
 // 1 USDT leaves your wallet. The recipient receives 0.9975 USDT.
-await payer.schedules.create({ to: "0xRecipient", amount: "1", token: "USDT", every: "week", runs: 4 });
+await payer.schedules.create({ to: "0xRecipient", amount: "1", token: "USDT", every: "week", runs: 4, trigger: payer.address });
 
 // 1 USDT arrives. Your wallet sends 1.002507 USDT.
-await payer.schedules.create({ to: "0xRecipient", receive: "1", token: "USDT", every: "week", runs: 4 });
+await payer.schedules.create({ to: "0xRecipient", receive: "1", token: "USDT", every: "week", runs: 4, trigger: payer.address });
 ```
 
 Use `receive` when the recipient is owed an exact amount, such as an invoice. The per-payment limits apply to what leaves your wallet in both cases. [Fees, limits and gas](./fees-and-gas.md) shows the arithmetic.
@@ -93,7 +105,7 @@ Use `receive` when the recipient is owed an exact amount, such as an invoice. Th
 
 ```ts
 // Every three days, ten times.
-await payer.schedules.create({ to: "0xRecipient", amount: "20", every: 3 * 86_400, runs: 10 });
+await payer.schedules.create({ to: "0xRecipient", amount: "20", every: 3 * 86_400, runs: 10, trigger: payer.address });
 
 // Monthly in USDC, the first payment a week from now.
 await payer.schedules.create({
@@ -103,6 +115,7 @@ await payer.schedules.create({
   every: "month",
   runs: 6,
   firstRunAt: new Date(Date.now() + 7 * 86_400_000),
+  trigger: payer.address,
 });
 ```
 
@@ -128,74 +141,72 @@ A schedule lasts at most a year. The SDK sets its expiry to one interval and an 
 | `request` | With `request`: how the request took the answer (`status` and `signed`), or `error`. |
 | `warnings` | Things to fix that didn't stop the schedule, such as a balance below one payment. |
 
-Check `warnings`. A schedule whose payer can't cover a payment is valid, and each payment fails until the wallet is funded.
+Check `warnings`. A schedule whose payer can't cover a payment is valid, and `runNow` is refused until the wallet is funded.
 
-## When the first payment goes out
+## Send each payment
 
-The first payment is due at `firstRunAt`, which is now unless you set it. Remesso's executor sends due payments every minute. It learns about schedules created outside the Remesso app through a sync that reads the contract every five minutes. So the sync finds a new schedule within about five minutes, and its first payment goes out within a minute of that.
-
-```mermaid
-sequenceDiagram
-  participant Payer as Your code
-  participant Contract as RemessoExecutorV5
-  participant Remesso as Remesso's executor
-  participant Recipient
-  Payer->>Contract: approve, then createSchedule (signed once)
-  Remesso->>Contract: finds the schedule (within about 5 minutes)
-  loop Each time a payment is due
-    Remesso->>Contract: executeRun(id)
-    Contract->>Recipient: the amount, less the 0.25% fee
-  end
-```
-
-After that:
-
-- **Each payment is due one interval after the previous one actually went out.** The cadence is measured from the payment, not from the original timetable.
-- **Missed payments aren't caught up.** If a payment can't go, because the wallet is short, the approval is too low or the schedule is paused, it stays due and is retried. When it does go, the next one is due an interval later. A payer is never charged for two periods at once.
-- **The schedule stops** after `runs` payments, at its expiry, or when it is cancelled.
-
-To know when a payment arrived, watch [payment events](./payment-events.md) or receive [webhooks](./webhooks.md).
-
-## Let a payment be sent early
-
-A trigger may bring one payment forward, ahead of its date. Grant it when you create the schedule:
+A payment goes out when the payer, or the trigger the payer named, calls `runNow(id, 0)` on the contract. The SDK has no method for it, so call the contract with viem:
 
 ```ts
-const s = await payer.schedules.create({
-  to: "0xRecipient",
-  amount: "10",
-  every: "month",
-  runs: 12,
-  trigger: "remesso", // Remesso's executor, whichever key it is at the time
-  triggers: 3, // at most three early sends
+import { EXECUTOR, executorAbi } from "remesso-sdk";
+import { createWalletClient, http } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import { celo } from "viem/chains";
+
+const wallet = createWalletClient({
+  account: privateKeyToAccount(process.env.PAYER_KEY as `0x${string}`),
+  chain: celo,
+  transport: http("https://forno.celo.org"),
 });
 
-await payer.schedules.setTrigger(s.id, "remesso", 1); // one early send left
-await payer.schedules.setTrigger(s.id, null); // nobody can send early any more
+// Simulate first: a refusal comes back with the contract's reason, and costs no gas.
+await payer.publicClient.simulateContract({
+  address: EXECUTOR,
+  abi: executorAbi,
+  functionName: "runNow",
+  args: [scheduleId, 0n],
+  account: wallet.account,
+});
+const hash = await wallet.writeContract({ address: EXECUTOR, abi: executorAbi, functionName: "runNow", args: [scheduleId, 0n] });
+console.log("paid in", hash);
 ```
 
-`trigger` is `"remesso"` or an address:
+The second argument is a minimum output for the swap rails. Schedules made with the SDK convert nothing, so pass `0`. The caller pays the gas, about 92,000 gas per payment. To carry your [builder codes](./builder-codes.md), pass `dataSuffix: attributionFor(["your_code"])` to `writeContract`.
 
-- `"remesso"` stores Remesso's sentinel address, `0x0000000000000000000000000000000000000001`. It means whichever key is Remesso's executor at the time, so a key rotation moves the grant. Anyone can then pay 0.01 USDC, USDT or USA₮ over x402 to `trigger-run` and have Remesso send one payment early. See the [HTTP API](../reference/http-api.md).
-- An address, such as your own agent's, lets that key call `runNow` on the contract itself and pay the gas.
+The contract enforces the same rules whoever calls:
 
-An early send can't change the recipient or the amount, and it doesn't add a payment. It uses up the next one: if a payment is due next week and is sent today, the one after keeps its own date. Early sends are at most one a minute, never past the expiry, and stop when the count runs out. Sending a payment that is already due uses no count.
+- **Only the payer or the named trigger.** Anyone else is refused with `NotTrigger`. The payer can call even when the trigger is someone else.
+- **A count is needed even for the payer.** `runNow` is refused with `NoTriggersLeft` when the schedule's count is 0, which is the case when it was created with no trigger. Grant one with `setTrigger` (below).
+- **A payment that is due costs no count.** Sending it ahead of its date uses one, and it uses up the next payment rather than adding one: if a payment is due next week and is sent today, the one after keeps its own date.
+- **At most one a minute,** never past the expiry, never more than `runs` in all, never while the schedule is paused, and never more than the approval and the balance cover.
+- **The recipient and the amount never change.** A trigger can only pay the recipient sooner.
+- **Missed payments aren't caught up.** If nobody calls `runNow` for a while, the next call pays once, and the payment after it is due one interval later.
 
-`setTrigger` takes the count as its third argument, and it defaults to 0, so pass a count whenever you grant a trigger.
+`payer.schedules.status(id)` reads the contract's `runnability`: `due` means the payment's date has come and the schedule is active, unexpired and not finished, and `funded` and `approved` say whether the balance and the approval cover one payment. Being due sends nothing by itself.
 
-A schedule created through the SDK is found by Remesso's sync within about five minutes. Until then, only a trigger can move it. `trigger: "remesso"` lets a first payment go out without waiting for the sync.
+### Name or change the trigger
+
+```ts
+await payer.schedules.setTrigger(scheduleId, "0xTheirAgent", 3); // that key may call runNow, three payments ahead of date
+await payer.schedules.setTrigger(scheduleId, payer.address, 12); // only the payer
+await payer.schedules.setTrigger(scheduleId, null); // nobody, not even the payer, until a trigger is granted again
+```
+
+`setTrigger` takes the count as its third argument, and it defaults to 0, so pass a count whenever you grant a trigger. A named trigger, such as the payee's agent, can collect each payment when it falls due, at its own gas cost, and never more than the payer signed.
 
 ## Answer a payment request
 
-When someone has sent you a [payment request](./payment-requests.md), create the schedule from it. Its terms fill everything you leave out, and the SDK reports the schedule against the request:
+A [payment request](./payment-requests.md) asks for one payment. To pay one from a wallet, use `remittances.send` with its `requestId`, which creates the schedule, reports it against the request and runs it in one call. See [Build an agent-to-agent app](./agent-to-agent.md#2-the-buyer-pays-from-its-own-wallet).
+
+`schedules.create({ request })` still works. The request's terms fill everything you leave out, and the SDK reports the schedule against the request:
 
 ```ts
-const s = await payer.schedules.create({ request: requestId });
+const s = await payer.schedules.create({ request: requestId, trigger: payer.address });
 if (s.request && "status" in s.request) console.log("the request reads", s.request.status);
 else console.log("created, but not reported against the request:", s.request?.error);
 ```
 
-The request's amount is what the recipient receives, so the SDK sends the amount plus the fee. The SDK refuses the request if it was sent to a different wallet, if it is no longer pending, or if you pass a `to` it didn't ask for. If reporting fails after the schedule is created, `create` still returns the schedule, with the reason in `s.request.error`.
+The request's amount is what the recipient receives, so the SDK sends the amount plus the fee. The SDK refuses the request if it was sent to a different wallet, if it is no longer pending, or if you pass a `to` it didn't ask for. If reporting fails after the schedule is created, `create` still returns the schedule, with the reason in `s.request.error`. The request counts as paid only once you send the payment with `runNow`.
 
 ## Read a schedule back
 
@@ -213,8 +224,8 @@ if (!approved) console.warn("the approval is below one payment: approve the cont
 const ids = await payer.schedules.list(); // every schedule this wallet created
 ```
 
-- **`get(id)`** returns the schedule as the contract stores it: `sender`, `to`, `token`, `amountIn`, `recipientGets`, `feeBps`, `intervalSeconds`, `maxRuns`, `runsExecuted`, `nextRunAt`, `lastRunAt`, `expiresAt`, `active`, `cancelled`, `trigger` and `triggersLeft`. Right after a schedule is created, a node can still answer from an earlier block, so `get` keeps asking for a few seconds. An id that doesn't exist throws [`not_found`](../reference/errors.md#not_found).
-- **`status(id)`** asks the contract whether a payment can go now. `due` means a payment is due and the schedule is active, unexpired and not finished. `funded` means the payer's balance covers one payment, and `approved` means the approval does.
+- **`get(id)`** returns the schedule as the contract stores it: `sender`, `to`, `token`, `amountIn`, `recipientGets`, `feeBps`, `intervalSeconds`, `maxRuns`, `runsExecuted`, `nextRunAt`, `lastRunAt`, `expiresAt`, `active`, `cancelled`, `payoutType`, `trigger` and `triggersLeft`. Right after a schedule is created, a node can still answer from an earlier block, so `get` keeps asking for a few seconds. An id that doesn't exist throws [`not_found`](../reference/errors.md#not_found).
+- **`status(id)`** returns `due`, `funded`, `approved` and `nextRunAt`, as described under [Send each payment](#send-each-payment).
 - **`list(sender?)`** returns the ids of every schedule a sender has created, by default this account's. A read-only client can pass any address.
 
 ## Pause, resume or cancel
@@ -227,7 +238,7 @@ await payer.schedules.setActive(scheduleId, true); // resume
 await payer.schedules.cancel(scheduleId); // for good
 ```
 
-- **Pausing** stops payments until you resume. Payments that fall due while it is paused aren't caught up: after you resume, the due payment goes out and the cadence restarts from it.
+- **Pausing** stops `runNow` until you resume. Nothing is caught up afterwards.
 - **Cancelling** is permanent. A cancelled schedule can't be resumed. Create a new one instead.
 - **The approval stays** after a cancel. Lower it yourself if nothing else needs it. Revoking the token approval also stops every future payment from that token, which is the backstop if you can't reach the contract.
 
@@ -247,7 +258,7 @@ Each refusal is a [`RemessoError`](../reference/errors.md) with a `code`, thrown
 | `firstRunAt` is in the past | [`invalid`](../reference/errors.md#invalid) |
 | The token isn't one Remesso knows | [`invalid`](../reference/errors.md#invalid) |
 | The contract doesn't take the token for new schedules | [`refused`](../reference/errors.md#refused) |
-| The amount is outside the executor's per-payment range | [`refused`](../reference/errors.md#refused) |
+| The amount is outside the per-payment range | [`refused`](../reference/errors.md#refused) |
 | The payments don't fit in a year | [`refused`](../reference/errors.md#refused) |
 | The request was sent to another wallet, isn't pending, or asks for another `to` | [`refused`](../reference/errors.md#refused) |
 | The RPC isn't Celo mainnet | [`wrong_chain`](../reference/errors.md#wrong_chain) |
@@ -256,7 +267,7 @@ Each refusal is a [`RemessoError`](../reference/errors.md) with a `code`, thrown
 
 The SDK also simulates each transaction first, and a refusal from the contract arrives as `refused` with the contract's reason in words. A transaction that is mined and then reverts throws [`reverted`](../reference/errors.md#reverted): nothing moved.
 
-The per-payment range matters most. A schedule outside it is valid on-chain and would never run, because the executor won't send it:
+The per-payment range, the equivalent of 1 to 1,000 US dollars, is the SDK's rule, not the contract's: the contract only refuses an amount of zero. The SDK keeps it for every payment it builds:
 
 ```ts
 import { RemessoError } from "remesso-sdk";
@@ -271,6 +282,7 @@ try {
 
 ## Next steps
 
+- [Build an agent-to-agent app](./agent-to-agent.md): pay once from a wallet or a policy, with `remittances.send`.
+- [Payment requests](./payment-requests.md): ask to be paid, one payment at a time.
 - [Payment events](./payment-events.md) and [webhooks](./webhooks.md): know when each payment arrives.
-- [Payment requests](./payment-requests.md): let the recipient ask for the schedule.
 - [Fees, limits and gas](./fees-and-gas.md): what each payment costs, and every token's range.

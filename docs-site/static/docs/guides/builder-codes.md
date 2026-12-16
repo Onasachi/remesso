@@ -1,10 +1,10 @@
 # Builder codes
 
-> Put your own ERC-8021 code on the schedules you create, so Celo credits their volume to you on every payment.
+> Put your own ERC-8021 code on every transaction your app sends through Remesso, so Celo credits that volume to you.
 
 Source: https://docs.remesso.xyz/docs/guides/builder-codes
 
-This guide shows how to get credit for the payments your app brings to Celo: your builder code goes on the transaction that creates a schedule, and Remesso's executor carries it on every payment of that schedule.
+This guide shows how to get credit for the payments your app brings to Celo: your builder code goes on every transaction your client sends, payments included.
 
 ## What is a builder code?
 
@@ -12,11 +12,11 @@ A builder code is a short name for your app, written after a transaction's calld
 
 Remesso tags every transaction it causes with its own codes. Builder codes add yours.
 
-## Why the executor carries your code
+## Where your code goes
 
-You sign one transaction to create a schedule, but its payments are sent later, one by one, by Remesso's executor. Without builder codes, those payments would carry only Remesso's codes, and the volume your schedule moves would never be credited to you.
+Every payment is sent by its payer: Remesso's executor sends none. So the transactions that move money are the ones your client signs, and a client created with `builderCodes` tags each of them: the approval, `createSchedule` and `runNow` of a wallet payment, and an agent's payment under a policy.
 
-So the executor reads your codes from the transaction that created the schedule and puts them, after its own, on every payment of it, for as long as the schedule runs.
+Until 11 December 2026, Remesso's executor sent scheduled payments and copied the codes from a schedule's creation onto each of them. It sends nothing now, so codes reach a payment only when the payer's own transaction carries them.
 
 ## Add your code
 
@@ -31,17 +31,23 @@ const payer = createRemesso({
   builderCodes: ["your_code"],
 });
 
-const s = await payer.schedules.create({ to: "0xRecipient", amount: "5", token: "USDT", every: "month", runs: 12 });
-console.log("schedule", s.id, "created in", s.hash);
+const sent = await payer.remittances.send({
+  funding: "wallet",
+  to: "0xRecipient",
+  amount: "5",
+  token: "USDT",
+  idempotencyKey: "order-1042",
+});
+console.log(sent.status, "paid in", sent.hash); // carries Remesso's codes, then "your_code"
 ```
 
-Every transaction this client sends carries Remesso's codes and then yours: the approval, the schedule, policies and agent payments. Each payment of the schedule then carries Remesso's codes and yours.
+Every transaction this client sends carries Remesso's codes and then yours: approvals, schedules, `runNow`, policies and agent payments.
 
 `attribution: false` leaves Remesso's codes out and keeps yours.
 
 ## The rules
 
-The SDK checks your codes when you create the client, by the same rules the executor applies, and throws a `RemessoError` with code [`invalid`](../reference/errors.md#invalid) for any it wouldn't carry:
+The SDK checks your codes when you create the client, and throws a `RemessoError` with code [`invalid`](../reference/errors.md#invalid) for any that breaks these rules:
 
 - up to three codes;
 - each 1 to 32 characters of lowercase `a` to `z`, `0` to `9` and `_`, as Celo's attribution codes are;
@@ -52,7 +58,7 @@ Register your code with Celo so its volume is credited to you. Tagging works eit
 
 ## Check that it was read
 
-About a minute after the schedule is created, Remesso's indexer has read its transaction. The schedule's `schedule_created` [payment event](./payment-events.md) lists what it found under `details.builderCodes`:
+Remesso's indexer reads the transaction that created each schedule, about a minute after it lands. The schedule's `schedule_created` [payment event](./payment-events.md) lists the codes it found under `details.builderCodes`:
 
 ```ts
 const { events } = await payer.events.list({ role: "from", kinds: ["schedule_created"] });
@@ -70,13 +76,13 @@ import { createPublicClient, http } from "viem";
 import { celo } from "viem/chains";
 
 const client = createPublicClient({ chain: celo, transport: http("https://forno.celo.org") });
-const tag = await verifyTx({ client, hash: "0x…" }); // a run's txHash, from a payment event or a webhook
+const tag = await verifyTx({ client, hash: "0x…" }); // a payment's txHash, from a payment event or a webhook
 console.log(tag?.codes); // ["remesso", "celo_5cd35ca55baf", "your_code"]
 ```
 
 ## Tag without the SDK
 
-If you create schedules with your own code, tag the `createSchedule` transaction yourself. `withAttribution` from `@celo/attribution-tags` adds the suffix to every transaction a viem wallet client sends, and `toDataSuffix` returns it for you to append:
+If you send transactions with your own code, such as `runNow` on a schedule, tag them yourself. `withAttribution` from `@celo/attribution-tags` adds the suffix to every transaction a viem wallet client sends, and `toDataSuffix` returns it for you to append:
 
 ```ts
 import { withAttribution } from "@celo/attribution-tags";
@@ -91,7 +97,7 @@ const wallet = createWalletClient({
 }).extend(withAttribution("your_code"));
 ```
 
-The executor reads Schema 0, the format both functions write: a list of codes. It doesn't read Schema 2 (roles such as app and wallet). A schedule created through an ERC-4337 bundle isn't read yet either: the executor reads the outer transaction, which is the bundler's.
+Remesso's indexer reads Schema 0, the format both functions write: a list of codes. It doesn't read Schema 2 (roles such as app and wallet). A schedule created through an ERC-4337 bundle isn't read either: the indexer reads the outer transaction, which is the bundler's.
 
 `attributionFor` from remesso-sdk gives the suffix with Remesso's codes first and yours after, checked by the same rules, for a transaction you send yourself:
 
@@ -104,4 +110,4 @@ console.log(suffix);
 
 ## What it doesn't change
 
-The suffix sits after the calldata, where the contract never reads it. A builder code changes who is credited, never what a payment does: the recipient, the amount and the cadence are the ones the payer signed. If your codes and Remesso's don't fit in one suffix, the executor sends Remesso's alone rather than leave a payment untagged.
+The suffix sits after the calldata, where the contract never reads it. A builder code changes who is credited, never what a payment does: the recipient and the amount are the ones the payer signed.

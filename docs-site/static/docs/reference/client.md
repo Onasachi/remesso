@@ -29,7 +29,7 @@ const remesso = createRemesso({
 | `coordinator` | `SignerCoordinator` | one queue per process | A lock and nonce record shared by every worker that signs with this key. Requires `store`, `remittanceStore` and `invoiceStore` shared the same way; `createPostgresStorage` gives all four. |
 | `fetchText` | `(url) => Promise<string>` | none | Reads an https or ipfs agent registration file for `agents.find`. Pass `safeFetchText` from `remesso-sdk/node`. |
 | `attribution` | `boolean` | `true` | Tag transactions with Remesso's ERC-8021 codes. |
-| `builderCodes` | `string[]` | none | Your own ERC-8021 codes, up to three, on every transaction this client sends and on every payment of the schedules it creates. Throws on a code outside Celo's charset (1 to 32 of `a-z`, `0-9` and `_`), one of Remesso's own, a repeat, or more than three. |
+| `builderCodes` | `string[]` | none | Your own ERC-8021 codes, up to three, after Remesso's on every transaction this client sends, including the payments it runs itself. Throws on a code outside Celo's charset (1 to 32 of `a-z`, `0-9` and `_`), one of Remesso's own, a repeat, or more than three. |
 
 With an `account`, or a `walletClient` that has one, the returned client's `address` is typed as an `Address`. Without either, the client reads only, and `address` is `null`.
 
@@ -52,7 +52,7 @@ One-off payments funded from this client's wallet or from a spending policy. The
 | `funding` | `"wallet" \| "policy"` | Required. `wallet` spends this account's own tokens; `policy` spends a policy owner's, within the policy. |
 | `to`, `amount`, `token` | `string` | The recipient, the exact decimal amount it receives, and the token by symbol or address. |
 | `idempotencyKey` | `string` | Required. One per payment you intend. A retry with the same key and terms continues that payment and never pays twice. |
-| `requestId` | `string` | Optional one-off request this pays. Its payer, recipient, amount and token must match; a recurring request is refused. |
+| `requestId` | `string` | Optional one-off request this pays. Its payer, recipient, amount and token must match; a request with a cadence or more than one payment is refused. |
 | `policyId`, `payer` | id, `string` | Policy funding only: the policy to use, or the owner whose policy to use. |
 | `memo` | `string` | Policy funding only: up to 32 bytes recorded with the payment. A request's reference fills it when `requestId` is set. |
 | `waitMs` | `number` | How long to wait for receipts before answering `pending`: 1 to 120,000 ms, default 45 seconds. |
@@ -62,7 +62,7 @@ One-off payments funded from this client's wallet or from a spending policy. The
 
 Returns `Promise<RemittanceResult>`. Both kinds have `funding`, `status` (`confirmed` or `pending`), `payer` (whose money moved), `to`, `token`, `amount` in base units and `fee`. A policy payment also has the [`pay`](#payinput) result's fields, including `cancellation` when its deadline passed before it was sent. A wallet payment also has `stage`, `amountIn`, `feeBps`, `scheduleId`, the hash of each transaction it sent (`createHash`, `approvalHash`, `executionHash`, `cancellationHash`), `repeat`, and `request` for the request's binding. Its `hash` is the transaction that paid, once there is one.
 
-`pending` may still be paid: retry the same key, never a new one. A wallet payment is one schedule with a single payment, created, approved and run by the SDK; Remesso's executor may run it first, and either way it pays once. With `requestId`, it is approved and run only once the request names its schedule, and cancelled if the request can no longer be answered. If it can't be completed, its schedule is cancelled, and only after that lands is it reported as not paid: a `refused` error with `details.cancelled`. One that expired unpaid has `details.expired`.
+`pending` may still be paid: retry the same key, never a new one. A wallet payment is one `RemessoExecutorV5` schedule with a single payment, which the SDK creates, approves and then runs itself with `runNow`, as its payer: Remesso sends no payment on anyone's behalf. The fee is the contract's, 25 basis points, rounded up; a policy payment carries none. It pays once, however many times it is retried. With `requestId`, it is approved and run only once the request names its schedule, and cancelled if the request can no longer be answered. If it can't be completed, its schedule is cancelled, and only after that lands is it reported as not paid: a `refused` error with `details.cancelled`. One that expired unpaid has `details.expired`.
 
 ### `remittances.quote(input, options?)`
 
@@ -93,7 +93,8 @@ A wallet payment whose step reverted while its schedule is live is `needs_reconc
 | Method | What it does |
 |---|---|
 | `invoices.sign(input)` | Signs an invoice's exact terms as its recipient, optionally for an existing one-off request. |
-| `invoices.create(input)` | Creates a one-off request with the same terms, then signs them. |
+| `invoices.create(input)` | Creates a one-off request with the same terms, signs them, and registers the signed invoice with Remesso. Registering is best effort: the invoice is valid and payable without it. With `requestId`, it signs for that request and does neither. |
+| `invoices.register(invoice)` | Verifies a signed invoice, expired or not, and registers it with Remesso, so the payment that settles it carries its `invoiceId` in payment events and webhooks. Returns `{ invoiceId, reference, requestId }`, with `requestId` `null` for an invoice without one. Registering again gives the same answer. Since 0.3.2. |
 | `invoices.verify(invoice, { allowExpired? }?)` | Checks the invoice's form, signature and expiry. Returns its terms, an `id` derived from them, and the `idempotencyKey` that pays it. Pays nothing. |
 | `invoices.pay(invoice, options)` | Verifies it, quotes the payment and refuses one that can't be made now or exceeds `maxDebit`, reserves the invoice for this route, then pays its exact terms. A retry after the invoice expired reports a payment made in time. `funding` is required; `policyId` for a policy, `maxDebit`, `waitMs`. Returns the payment and `invoiceId`. |
 | `invoices.verifyPayment(invoice, input)` | Checks a transaction is this invoice's payment, on its terms and in its validity window. Finalized by default. Returns `{ invoiceId, orderId, payment }`. |
@@ -129,11 +130,15 @@ Store `eventId` uniquely when you fulfil an order: verifying proves a payment, n
 
 ## `schedules`
 
-Schedules a payer signs once. See the [schedules guide](../guides/schedules.md).
+Schedules on `RemessoExecutorV5`, signed once by their payer. See the [schedules guide](../guides/schedules.md).
+
+> **Warning**
+>
+> Since 11 December 2026 Remesso's executor sends no payment, on any schedule. A schedule's payment goes out only when its payer, or the trigger they named, calls `runNow` on the contract, within the schedule's terms. The SDK does this for a wallet payment (`remittances.send` with `funding: "wallet"`), but `schedules` has no method for it: call `runNow` with viem and `executorAbi`. A schedule nobody runs pays nothing.
 
 ### `schedules.create(input)`
 
-Approves the contract for the schedule's total, on top of any existing approval, and creates the schedule: two transactions, sent with consecutive nonces. Refuses before signing anything the executor would never run.
+Approves the contract for the schedule's total, on top of any existing approval, and creates the schedule: two transactions, sent with consecutive nonces. Refuses before signing anything outside the per-payment limits.
 
 | Field | Type | Description |
 |---|---|---|
@@ -143,10 +148,10 @@ Approves the contract for the schedule's total, on top of any existing approval,
 | `token` | `string` | A symbol or address. Default `USDT`, or the request's token. |
 | `every` | `Cadence` or `number` | `"week"`, `"fortnight"`, `"month"` (30 days) or `"quarter"` (90 days), or seconds, at least 3,600. Default `"week"`, or the request's. |
 | `runs` | `number` | How many payments. Required, unless the request names it. |
-| `firstRunAt` | `Date` | When the first payment is due. Default now, so it goes out within minutes. |
-| `trigger` | `"remesso"`, `string` or `null` | Who may bring a payment forward: `"remesso"` for Remesso's executor, or an address. Default nobody. |
+| `firstRunAt` | `Date` | When the first payment is due. Default now. |
+| `trigger` | `"remesso"`, `string` or `null` | Who besides the payer may bring a payment forward with `runNow`: an address, or `"remesso"` for Remesso's executor, which no longer sends payments. Default nobody. |
 | `triggers` | `number` | How many early sends the trigger may make. Default: all of them. |
-| `request` | `string` | A payment request id this schedule answers. Its terms fill whatever you leave out, and the schedule is reported against it. |
+| `request` | `string` | A payment request id this schedule answers. It must be pending and addressed to this wallet. Its terms fill whatever you leave out, and the schedule is reported against it. |
 | `approve` | `boolean` | `true` (default) approves the schedule's total; `false` when you manage approvals yourself. |
 
 Returns `Promise<CreatedSchedule>`:
@@ -162,7 +167,7 @@ Returns `Promise<CreatedSchedule>`:
 | `feeBps`, `runs`, `intervalSeconds` | `number` | The fee in basis points, the number of payments and the cadence. |
 | `firstRunAt`, `expiresAt` | `Date` | When the first payment is due, and when the schedule expires. |
 | `request` | object | With `request`: how the request took the answer, `{ status, signed }`, or `{ error }`. |
-| `warnings` | `string[]` | For example, a balance below one payment: payments fail until it is funded. |
+| `warnings` | `string[]` | For example, a balance below one payment. |
 
 Errors: `invalid` (missing or malformed input, `to` is this wallet, `firstRunAt` in the past), `refused` (a token not taken for new schedules, an amount outside the per-payment limits, more payments than fit in a year, a request that isn't open or isn't addressed to this wallet), `no_account`, `wrong_chain`, `no_gas`, `reverted`.
 
@@ -188,7 +193,7 @@ Pauses (`false`) or resumes (`true`) the schedule: `Promise<Hex>`.
 
 ### `schedules.setTrigger(id, trigger, triggers?)`
 
-Changes who may bring a payment forward, and how many times: `Promise<Hex>`. `"remesso"` grants Remesso's executor; `null` removes the trigger. `triggers` defaults to 0, which allows no early sends, so pass the count you mean.
+Changes who may bring a payment forward, and how many times: `Promise<Hex>`. `"remesso"` grants Remesso's executor, which no longer sends payments; `null` removes the trigger. `triggers` defaults to 0, which allows no early sends, so pass the count you mean.
 
 ## `pay(input)`
 
@@ -252,22 +257,21 @@ Payment requests. See the [payment requests guide](../guides/payment-requests.md
 
 ### `requests.create(input)`
 
-Asks a wallet to pay you. Free. Returns `Promise<{ id: string; reference: string; link: string; status: RequestState }>`. The `reference` is the id without dashes, which an agent payment carries in its memo to answer the request.
+Asks a wallet to pay you once. Free. Returns `Promise<{ id: string; reference: string; link: string; status: RequestState }>`. `link` is the request's own page, where the payer pays it. The `reference` is the id without dashes, which an agent payment carries in its memo to answer the request.
 
 | Field | Type | Description |
 |---|---|---|
-| `payer` | `string` | The wallet you're asking. |
+| `payer` | `string` | Required. The wallet you're asking. |
 | `to` | `string` | Where you want to be paid. Default: this account. |
-| `amount` | `string` | What you want to receive per payment, decimal. The payer's form adds the fee on top. |
+| `amount` | `string` | What you want to receive, decimal. The payer's screen adds the fee on top. |
 | `token` | `string` | Symbol or address. |
-| `every` | `Cadence` | How often. |
-| `runs` | `number` | How many payments. |
 | `from` | `string` | Who is asking, up to 40 characters. |
 | `note` | `string` | Why, up to 120 characters. |
+| `every`, `runs` | | Kept in the type for older code. Since 11 December 2026 a request is one payment: `every`, or `runs` other than 1, is refused with `invalid`. |
 
 ### `requests.get(id)`
 
-Where a request stands: `Promise<RequestStatus>`, with `id`, `reference`, `status`, `payer`, `requested` (`to`, `amount`, `token`, `intervalSeconds`, `runs`), `signed` (what the payer signed, once answered) and `payment` (`null` until answered, then `state`, `schedule`, `txs` and `reason`). It is paid only when `payment.state` is `"paid"`.
+Where a request stands: `Promise<RequestStatus>`, with `id`, `reference`, `invoiceId` (the [registered invoice](#invoices), or `null`), `status`, `payer`, `requested` (`to`, `amount`, `token`, `intervalSeconds`, `runs`), `signed` (what the payer signed, once answered) and `payment` (`null` until answered, then `state`, `schedule`, `txs` and `reason`). It is paid only when `payment.state` is `"paid"`. `status` is `pending`, `accepted`, `accepted_with_changes`, `declined` or `expired`. The [HTTP answer](./http-api.md#a-requests-status) carries a few more fields than the type names.
 
 ### `requests.list(payer?)`
 
@@ -275,7 +279,15 @@ The live requests addressed to a wallet, pending and under 30 days old: `Promise
 
 ### `requests.answer(id, scheduleId, contract?, opts?)`
 
-Reports the schedule that answers a request: `Promise<{ status: RequestState; signed: unknown }>`. It binds only if the schedule is from the wallet asked, pays the address that asked, was created after the request and answers no other request. While the backend can't see a schedule that has just landed, it retries for up to `opts.waitMs` (default 90 seconds). Answering twice with the same schedule returns the first answer. `schedules.create({ request })` calls this for you.
+Reports the schedule that answers a request: `Promise<{ status: RequestState; signed: unknown; payment?: SendState }>`, with `payment` as for [`notify`](#requestsnotifyscheduleid-opts). It binds only if the schedule is from the wallet asked, pays the address that asked, was created after the request and answers no other request. While the backend can't see a schedule that has just landed, it retries for up to `opts.waitMs` (default 90 seconds). Answering twice with the same schedule returns the first answer. `schedules.create({ request })` calls this for you.
+
+### `requests.notify(scheduleId, opts?)`
+
+Reports a schedule you just created on `RemessoExecutorV5`, so Remesso records it at once: `Promise<{ payment: SendState; reason?: string }>`. Since 0.3.2. `payment` is `sending` (due now), `scheduled` (due later), `completed` (every payment made) or `not_runnable`, with `reason`. Remesso sends none of these payments: the payer runs each one with `runNow`. While the backend hasn't seen the schedule, or answers a server error, it retries for up to `opts.waitMs` (default 30 seconds). Safe to repeat.
+
+### `requests.registerInvoice(invoice)`
+
+Registers a signed invoice with Remesso, as [`invoices.register`](#invoices) does, but without verifying it first: `Promise<{ invoiceId: Hex; reference: string; requestId: string | null }>`. Prefer `invoices.register`. Since 0.3.2.
 
 ### `requests.decline(id, opts?)`
 
@@ -283,7 +295,7 @@ Turns a request down for everyone, with an EIP-712 signature: `Promise<{ ok: boo
 
 ### `requests.pay(id, opts?)`
 
-As an agent, pays a request through a policy from the wallet it was sent to: `Promise<PaymentResult>`. The payment carries the request's reference as its memo, and the request id is the default idempotency key, so each request is paid once. `opts` takes `pay`'s fields except `to`, `memo` and `token`, and `amount` defaults to the request's.
+As an agent, pays a request through a policy from the wallet it was sent to: `Promise<PaymentResult>`. The payment carries the request's reference as its memo, and the request id is the default idempotency key, so each request is paid once. `opts` takes `pay`'s fields except `to`, `memo` and `payer`; `amount` defaults to the request's, and `token`, when given, must be the request's. It refuses a request that is declined or expired, or already paid by another key.
 
 ### `requests.waitUntilPaid(id, opts?)`
 
@@ -295,7 +307,7 @@ Payment events from Remesso's indexer. See the [payment events guide](../guides/
 
 ### `events.list(query?)`
 
-One page of events: `Promise<{ events: PaymentEvent[]; next: number }>`. Pass `next` as `after` for the following page.
+One page of events: `Promise<{ events: PaymentEvent[]; next: number }>`. Pass `next` as `after` for the following page. Each event's `requestId` and `invoiceId` name the request it answered and the registered invoice it settled, or are `null`.
 
 | Field | Type | Description |
 |---|---|---|
@@ -307,7 +319,7 @@ One page of events: `Promise<{ events: PaymentEvent[]; next: number }>`. Pass `n
 
 ### `events.watch(query?)`
 
-An async iterator: every event from `after` on, then each new event or change as it comes, until `signal` aborts. Takes `list`'s fields plus `intervalMs` (default 15 seconds) and `signal`.
+An async iterator: every event from `after` on, then each new event or change as it comes, until `signal` aborts. Takes `list`'s fields plus `intervalMs` (default 15 seconds) and `signal`. Its pages default to 500 events.
 
 ### `events.waitFor(match, query?)`
 
@@ -332,4 +344,4 @@ An ERC-8004 agent's wallet and payee profile: `Promise<FoundAgent>`, with `agent
 
 ## `payLink(input)`
 
-The link that opens a payer's Remesso form filled in: `string`. `to` defaults to this account. The other fields (`from`, `amount`, `token`, `every`, `runs`, `note`, `request`) are optional. See [pay links](../guides/payment-requests.md).
+A link that opens Remesso's payment screen filled in: `string`. `to` defaults to this account, and throws without one on a read-only client. The other fields (`from`, `amount`, `token`, `every`, `runs`, `note`, `request`) are optional. The app opens it as one payment and drops `every` and `runs`; with `request`, it opens that request's page instead. See [pay links](../guides/payment-requests.md).

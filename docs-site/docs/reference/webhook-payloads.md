@@ -13,7 +13,7 @@ Every delivery is an HTTPS `POST` with a JSON body and these headers, as [Standa
 |---|---|---|
 | `webhook-id` | `msg_775f0089945d724d7d63cae36e805f8c` | The delivery's id. The same on every attempt at this delivery. |
 | `webhook-timestamp` | `1792937521` | Unix seconds when this attempt was signed. New on every attempt. |
-| `webhook-signature` | `v1,6+i64kmGDzTxyH+NKSPRQDTpmBehkBJdRsVeNRzdclo=` | One or more signatures, separated by spaces. |
+| `webhook-signature` | `v1,Y6mfIpfaUfGmYxA3DyXQswj/LRSSV5SFMESYW9u6acc=` | One or more signatures, separated by spaces. |
 | `content-type` | `application/json` | |
 
 During a secret rotation, `webhook-signature` carries one `v1,` signature per secret, so a server holding either secret verifies.
@@ -91,10 +91,10 @@ def verify(raw: bytes, headers, secret: str) -> bool:
 
 ### A test vector
 
-With the secret `whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw`, the headers in the table above and this exact body, on one line, your signature must come out as `6+i64kmGDzTxyH+NKSPRQDTpmBehkBJdRsVeNRzdclo=`. The timestamp is in the past, so skip the 5-minute check while you test.
+With the secret `whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw`, the headers in the table above and this exact body, on one line, your signature must come out as `Y6mfIpfaUfGmYxA3DyXQswj/LRSSV5SFMESYW9u6acc=`. The timestamp is in the past, so skip the 5-minute check while you test.
 
 ```text
-{"type":"payment.received","timestamp":"2026-10-25T14:12:01.214Z","data":{"chainId":42220,"contract":"0x3c357af3300f383ea49b6d6ed8e084199a92bed8","schedule":"2","from":"0x5732925393fd10baf447d98826ae72febabff483","to":"0xb21051155ab66d9e599af24475359fa8f3d63838","token":"0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e","amount":"1000000","amountIn":"1002507","runNumber":1,"early":false,"txHash":"0xbbb4e6f9c90474e18f9ce1c6b99885c5d6579ae2d1a0765352af228ccadf6041","logIndex":8,"blockNumber":81036705,"blockHash":"0x6b7f2ce27a4ec5911aa720fcff02fe55d45dd14b8296e4d830bf09f6438bffe7","blockTime":"2026-10-25T14:11:03+00:00","final":false,"removed":false}}
+{"type":"payment.received","timestamp":"2026-10-25T14:12:01.214Z","data":{"chainId":42220,"contract":"0x3c357af3300f383ea49b6d6ed8e084199a92bed8","schedule":"2","from":"0x5732925393fd10baf447d98826ae72febabff483","to":"0xb21051155ab66d9e599af24475359fa8f3d63838","token":"0x48065fbbe25f71c9282ddf5e1cd6d6a887483d5e","amount":"1000000","amountIn":"1002507","runNumber":1,"early":false,"requestId":null,"invoiceId":null,"txHash":"0xbbb4e6f9c90474e18f9ce1c6b99885c5d6579ae2d1a0765352af228ccadf6041","logIndex":8,"blockNumber":81036705,"blockHash":"0x6b7f2ce27a4ec5911aa720fcff02fe55d45dd14b8296e4d830bf09f6438bffe7","blockTime":"2026-10-25T14:11:03+00:00","final":false,"removed":false}}
 ```
 
 The addresses and hashes in it are made up.
@@ -159,11 +159,11 @@ Amounts are base units as strings, after Remesso's fee: what the recipient recei
 | `amount` | string | all | Base units that arrived. |
 | `amountIn` | string or null | schedule payments | Base units that left the payer, before the fee. |
 | `runNumber` | number or null | schedule payments | Which payment of the schedule this is, from 1. |
-| `early` | boolean | schedule payments | Whether a trigger brought this payment forward. |
+| `early` | boolean | schedule payments | Whether the payment was sent with `runNow`, by its payer or a trigger they named, rather than by Remesso's executor. Every payment since 11 December 2026 is. |
 | `memo` | string or null | policy payments | The 32-byte memo, as hex. |
 | `memoText` | string or null | policy payments | The memo as text, when it is plain text. A payment request's reference arrives here. |
-| `requestId` | string or null | all | The payment request this payment answered: the one bound to the schedule, or to the policy payment's transaction. |
-| `invoiceId` | string or null | all | The signed invoice it settled, if one was registered (`invoices.create` registers it; `invoices.register` for others). |
+| `requestId` | string or null | all | The payment request this payment answered: the one bound to the schedule, or to the policy payment's transaction. `null` when none is. |
+| `invoiceId` | string or null | all | The signed invoice it settled, if one was registered (`invoices.create` registers it; `invoices.register` for others): the request's invoice, or, with no request, the one whose reference a policy payment carries in its memo and whose payer, recipient, token and amount it matches. `null` when none is. |
 | `txHash` | string | all | The transaction. |
 | `logIndex` | number | all | The log inside it. `txHash` and `logIndex` together identify the payment. |
 | `blockNumber` | number | all | The block it was mined in. |
@@ -171,6 +171,8 @@ Amounts are base units as strings, after Remesso's fee: what the recipient recei
 | `blockTime` | string | all | When that block was mined. |
 | `final` | boolean | all | At or below Celo's finalized block. |
 | `removed` | boolean | all | Undone by a reorg. |
+
+`requestId` and `invoiceId` are read when a message is queued, from the bindings Remesso holds then, and are never stored on the payment. A request answered after a message was queued is named on the payment's later messages, and in [payment events](./http-api.md#payment-events), but no message is sent only to add it. Servers before 11 December 2026 didn't send these two fields, which is why remesso-sdk types them as optional.
 
 ## Examples
 

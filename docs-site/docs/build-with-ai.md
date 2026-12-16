@@ -58,14 +58,14 @@ An assistant loads a skill when your request matches it, so you don't need to na
 
 ## Prompts to try
 
-- "Using remesso-sdk, ask 0x… to pay 5 USDT every week for four weeks, and print the link to send them."
+- "Using remesso-sdk, ask 0x… to pay me 5 USDT for invoice 1042, print the link to send them, and wait until it is paid."
 - "Add a route to my Express server that receives Remesso webhooks and marks an order paid only after verifying the payment on the chain."
-- "My agent sells translations. When another agent pays my invoice from its own wallet, deliver the order exactly once, and make retries safe."
+- "My agent sells translations. When another agent pays my signed invoice from its own wallet, verify the payment on the chain, deliver the order exactly once, and make retries safe."
 - "Start a local fork with `npx remesso-sdk dev` and run my payment code against it."
 
 ## Let the assistant pay, too
 
-The skills help an assistant write code. The Remesso wallet lets an assistant make payments itself: it is an MCP server with tools such as `pay`, `request_payment` and `pay_x402`, and it spends only within a [spending policy](./guides/agent-payments.md) you sign on-chain, with a cap per payment and per day and an expiry. You set the policy at [remesso.xyz/agent-wallet](https://remesso.xyz/agent-wallet).
+The skills help an assistant write code. The Remesso wallet lets an assistant make payments itself: it is an MCP server with tools such as `pay`, `request_payment` and `pay_x402`, and it spends only within a [spending policy](./guides/agent-payments.md) you sign on-chain, with a cap per payment and per day and an expiry. `pay_x402` pays for HTTP services that charge over x402, such as Remesso's own rate services. You set the policy at [remesso.xyz/agent-wallet](https://remesso.xyz/agent-wallet).
 
 It comes with the Claude Code plugin above. In other MCP hosts, add it as a server that runs:
 
