@@ -34,32 +34,32 @@ The pages of https://docs.remesso.xyz for remesso-sdk 0.3.3.
 ### Get started
 
 - [Introduction](references/intro.md): What remesso-sdk is, what you can build with it, and how a payment moves from a signature to a webhook.
-- [Quickstart](references/quickstart.md): Send a 1 USDT payment on a schedule and receive its signed webhook, from an empty folder, in about 15 minutes.
+- [Quickstart](references/quickstart.md): Send a 1 USDT payment from a wallet and receive its signed webhook, from an empty folder, in about 10 minutes.
 - [Installation](references/installation.md): Install remesso-sdk, create a client for a server, a browser wallet or read-only use, and keep its keys safe.
 - [Build with AI](references/build-with-ai.md): Give Claude Code, Codex, Cursor or any AI assistant the whole Remesso documentation, as a skill or as one text file.
-- [Core concepts](references/concepts.md): Schedules, the executor, triggers, fees, agent policies, payment requests, payment events, finality and webhooks, and how they fit together.
+- [Core concepts](references/concepts.md): Payments from a wallet, agent policies, fees, payment requests, signed invoices, payment events, finality, webhooks and receipts, and how they fit together.
 
 ### Guides
 
 - [Build an agent-to-agent app](references/guides/agent-to-agent.md): One agent asks another to pay, gets paid from a wallet or a spending policy, and checks the payment on the chain before it delivers.
 - [Run an agent service in production](references/guides/production-sdk.md): Workers that share one key, quotes, deadlines, signed invoices, recovery after a crash, local development, managed signers and agent tools.
-- [Pay on a schedule](references/guides/schedules.md): Create a schedule the payer signs once, read it back, and pause, resume or cancel it.
+- [Schedules](references/guides/schedules.md): What a schedule on the contract still does now that Remesso sends no payments, how to create one and send each payment yourself, and how to read, pause or cancel it.
 - [Agent payments](references/guides/agent-payments.md): Let an agent pay from a person's wallet within limits the person sets on-chain, and pay exactly once per idempotency key.
-- [Payment requests](references/guides/payment-requests.md): Ask a wallet to pay you, follow the request until it is paid, and answer or decline requests sent to you.
+- [Payment requests](references/guides/payment-requests.md): Ask a wallet to pay you once, follow the request until it is paid, and answer or decline requests sent to you.
 - [Payment events](references/guides/payment-events.md): Read every payment to or from an address, as Remesso's indexer records it from the chain, and follow new ones as they arrive.
 - [Webhooks](references/guides/webhooks.md): Have Remesso announce every payment to your address at your own server, signed, retried, and verified by the SDK.
-- [Builder codes](references/guides/builder-codes.md): Put your own ERC-8021 code on the schedules you create, so Celo credits their volume to you on every payment.
+- [Builder codes](references/guides/builder-codes.md): Put your own ERC-8021 code on every transaction your app sends through Remesso, so Celo credits that volume to you.
 - [Find agents](references/guides/find-agents.md): Look up an agent in the ERC-8004 registry on Celo, get the only address it can safely be paid at, and read what it accepts.
-- [Fees, limits and gas](references/guides/fees-and-gas.md): What each payment costs, the amounts Remesso's executor sends, and who pays gas for what.
+- [Fees, limits and gas](references/guides/fees-and-gas.md): What each payment costs, the range of amounts per payment, and who pays gas for what.
 
 ### Use cases
 
-- [Use cases](references/use-cases/index.md): Six worked examples of building on remesso-sdk, from a freelancer's monthly invoice to an AI agent with a spending budget.
-- [Bill a client monthly](references/use-cases/freelancer-retainer.md): A freelancer's agent asks a client for a monthly retainer, then writes a receipt for every payment as it arrives and becomes final.
-- [Subscriptions](references/use-cases/subscriptions.md): Bill each customer monthly in stablecoins, grant access when a payment arrives, and notice when a customer pauses or cancels.
-- [Payroll](references/use-cases/payroll.md): Sign one schedule per contractor so each receives an exact monthly amount, budget the total, check funding before payday, and stop a schedule when a contract ends.
-- [Remittances](references/use-cases/remittances.md): Pay a family member in USDT every month from one signature, and tell them each time money arrives, with a link to cash it out.
-- [Family allowance](references/use-cases/family-allowance.md): A child's agent asks a parent for cNGN every week; the parent's agent shows the request and signs a weekly schedule after a yes.
+- [Use cases](references/use-cases/index.md): Six worked examples of building on remesso-sdk, from a freelancer's monthly bill to an AI agent with a spending budget.
+- [Bill a client monthly](references/use-cases/freelancer-retainer.md): A freelancer's agent sends a client one payment request each month, then writes a receipt for each payment as it arrives and becomes final.
+- [Subscriptions](references/use-cases/subscriptions.md): Bill each customer once per period with a payment request, grant access when that period's payment arrives, and let access lapse when it doesn't.
+- [Payroll](references/use-cases/payroll.md): Grant a payroll job a capped policy from the company wallet, pay each contractor an exact amount on payday with a key per person per month, and check funding before payday.
+- [Remittances](references/use-cases/remittances.md): Pay a family member in USDT once a month from your own wallet, with a key per month so a rerun never pays twice, and tell them each time money arrives.
+- [Family allowance](references/use-cases/family-allowance.md): A child's agent asks a parent for cNGN each week; the parent's agent pays it from a capped policy the parent granted, and leaves anything else for the parent.
 - [AI agent budget](references/use-cases/ai-agent-budget.md): Cap what an agent's key can spend from a person's wallet, pay with idempotency keys so a retry never pays twice, and let the person review and revoke.
 
 ### API reference
@@ -68,7 +68,7 @@ The pages of https://docs.remesso.xyz for remesso-sdk 0.3.3.
 - [Utilities](references/reference/utilities.md): The functions and constants remesso-sdk exports besides the client - tokens, amounts, fees, limits, memos, pay links, webhook verification, stores, ABIs and the deployment.
 - [Webhook payloads](references/reference/webhook-payloads.md): The exact format of Remesso's webhook deliveries, how each one is signed, and the rules for retries and duplicates.
 - [Errors](references/reference/errors.md): Every RemessoError code the SDK throws, what causes it, and what to do about it.
-- [Tokens and limits](references/reference/tokens-and-limits.md): The tokens a schedule can pay in, their decimals and addresses, the executor's per-payment limits, and which tokens can pay gas.
+- [Tokens and limits](references/reference/tokens-and-limits.md): The tokens a payment can be made in, their decimals and addresses, the per-payment limits, and which tokens can pay gas.
 - [Contracts and endpoints](references/reference/contracts.md): The chain, contracts and HTTP endpoints remesso-sdk talks to, and how to check each one yourself.
 - [HTTP API](references/reference/http-api.md): Remesso's public endpoints over plain HTTP, for any language: payment requests, payment events, webhooks and the capability document.
 

@@ -8,7 +8,7 @@ This guide shows how to receive a signed message at your server each time an add
 
 ## How it works
 
-A webhook subscription ties a receiving address to an HTTPS endpoint. From then on, every schedule payment and every agent payment to that address is posted to the endpoint, signed the [Standard Webhooks](https://www.standardwebhooks.com/) way.
+A webhook subscription ties a receiving address to an HTTPS endpoint. From then on, every wallet payment (a run of a `RemessoExecutorV5` schedule) and every agent payment to that address is posted to the endpoint, signed the [Standard Webhooks](https://www.standardwebhooks.com/) way.
 
 Only the address can manage its subscriptions. The SDK signs each request with the client's account (an EIP-712 signature), so nobody else can point your payments at their server or fill your subscription slots. Before anything is delivered, Remesso posts a challenge to the endpoint, and the endpoint must echo it.
 
@@ -34,7 +34,7 @@ Each payment produces up to three messages:
 - `payment.finalized` once Celo's finalized block passes it, usually 25 to 30 minutes later;
 - `payment.removed` if a reorg undoes a payment you were already told about.
 
-The exact format is in [webhook payloads](../reference/webhook-payloads.md).
+Each message names the payment request it answered in `data.requestId`, and the registered invoice it settled in `data.invoiceId`, or `null` for either. They are read when the message is queued, so a request answered later appears on the payment's later messages. The exact format is in [webhook payloads](../reference/webhook-payloads.md).
 
 ## Run a handler
 

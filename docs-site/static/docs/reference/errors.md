@@ -69,7 +69,9 @@ When a Remesso endpoint refuses a call, the SDK turns the HTTP status into a cod
   - `every, in seconds, must be a whole number of at least 3600`.
 - A memo over 32 bytes, a request id that isn't one, or an empty `idempotencyKey`.
 - A builder code Remesso's runs wouldn't carry. `createRemesso` throws this, for example `builder code "Acme": 1 to 32 of a-z, 0-9 and _, as Celo's attribution codes are`.
-- An endpoint answered `400`. For example, a webhook endpoint that didn't answer its challenge: `the endpoint didn't confirm the subscription: the endpoint answered 404`.
+- An endpoint answered `400`. For example:
+  - a webhook endpoint that didn't answer its challenge: `the endpoint didn't confirm the subscription: the endpoint answered 404`;
+  - a request for more than one payment: `requests are for one payment: Remesso no longer makes recurring payments`.
 - `parseWebhook` was given a body that isn't a payment message.
 
 **What to do:** fix the input the message names.
@@ -95,10 +97,10 @@ The SDK asks the RPC for its chain id before the first write and refuses anythin
 
 **Remesso's contracts or its backend would refuse this, and nothing was sent.** The SDK simulates every write first, and checks Remesso's own rules before that, so a refusal costs no gas.
 
-- **Outside the executor's per-payment limits:** `Remesso's executor sends 1 USDT to 1,000 USDT per payment, and this is 0.5 USDT. A schedule outside that is valid on-chain and never runs.` See [tokens and limits](./tokens-and-limits.md).
-- **A token the executor doesn't take for new schedules:** `the contract doesn't take XYZ for new schedules`.
+- **Outside the per-payment limits:** `Remesso's executor sends 1 USDT to 1,000 USDT per payment, and this is 0.5 USDT. A schedule outside that is valid on-chain and never runs.` See [tokens and limits](./tokens-and-limits.md).
+- **A token the contract doesn't take for new schedules:** `the contract doesn't take XYZ for new schedules`.
 - **Too long a schedule:** `60 payments every 7 days don't fit in a schedule's year`.
-- **The contract's own reason**, from the simulation. For example, `the contract would refuse createSchedule: the token refused the transfer: the balance or the approval is too low`.
+- **The contract's own reason**, from the simulation. For example, `the contract would refuse createSchedule: the token refused the transfer: the balance or the approval is too low`. [Contract errors](#contract-errors) lists the reasons the SDK puts into words.
 - **A policy that doesn't allow this payment:**
   - `no active policy names this agent for USDT: its person sets one up first`;
   - `policy 12 was revoked by its owner`, or `policy 12 has expired`;
@@ -106,6 +108,7 @@ The SDK asks the RPC for its chain id before the first write and refuses anythin
   - `the policy refuses this payment: today's cap is used up; it resets 24 hours after the day's first payment`.
 - **A request in the wrong state, or for someone else:** `request ... is declined, so it isn't paid`, or `request ... was sent to 0x..., not to 0x...`.
 - **A webhook signature that doesn't verify:** `the webhook signature doesn't verify`, from `parseWebhook`.
+- **An invoice signature that isn't its recipient's:** `the invoice signature does not belong to its recipient`, from `invoices.verify` and the calls that verify first.
 - **An endpoint answered `401`, `403` or `429`:**
   - `this address already has 5 webhook subscriptions: revoke one first`;
   - `this wallet already has the maximum pending requests: ...`;
@@ -200,4 +203,43 @@ One case is different: `created, but 0x... has no ScheduleCreated log: read the 
 
 An agent payment whose receipt hasn't arrived within `waitMs` doesn't throw. It returns `status: "pending"`, and a call with the same idempotency key later reports the outcome.
 
-**What to do:** wait longer, or check again later. A schedule created outside the Remesso app is picked up within about 5 minutes. A payment appears as an event within a minute or two, and is final 25 to 30 minutes after that.
+**What to do:** wait longer, or check again later. A payment appears as an event within a minute or two of its transaction, and is final 25 to 30 minutes after that. Remesso sends no payment on anyone's behalf, so a request stays unpaid until its payer pays it.
+
+## Contract errors
+
+When a simulation fails, the SDK names the contract's custom error in words, after `the contract would refuse <function>:`. An error it has no words for appears by its name.
+
+`RemessoAgentAllowance`, which holds agent policies:
+
+| Error | When | The SDK says |
+|---|---|---|
+| `ZeroAddress` | A zero agent, token or recipient. | `an address is zero` |
+| `ZeroAmount` | A payment of zero. | `the amount is zero` |
+| `BadLimits` | A per-payment or daily cap of zero, or a per-payment cap above the daily one. | `the per-payment cap must be above zero and at most the daily cap` |
+| `BadExpiry` | An expiry in the past or more than a year ahead. | `the expiry is in the past or too far ahead` |
+| `TooManyRecipients` | More than 50 recipients when creating a policy. | `too many recipients for one policy` |
+| `NotOwner` | Someone other than the owner revoking or changing the allowlist. | `only the policy's owner can do that` |
+| `NotAgent` | Someone other than the policy's agent paying. | `the policy names a different agent` |
+| `Revoked` | Paying under a revoked policy. | `the policy was revoked` |
+| `Expired` | Paying at or after the policy's expiry. | `the policy has expired` |
+| `OverPerPayment` | A payment over the per-payment cap. | `the amount is over the policy's per-payment cap` |
+| `OverPerDay` | A payment that would pass the cap of the 24-hour window. | `today's cap is used up; it resets 24 hours after the day's first payment` |
+| `RecipientNotAllowed` | A recipient not on an allowlist-only policy's list. | `the recipient isn't on the policy's allowlist` |
+| `SelfPayment` | A payment to the policy's owner, or a policy naming its owner as the agent. | `a policy can't pay its own owner` |
+
+`RemessoExecutorV5`, which holds schedules, as the SDK words the errors a payer's own calls can meet:
+
+| Error | The SDK says |
+|---|---|
+| `TokenNotAllowed` | `the contract doesn't accept this token for new schedules` |
+| `InvalidAmount` | `the amount is zero or too large` |
+| `InvalidInterval` | `the interval is out of range` |
+| `InvalidDestination` | `the recipient address isn't allowed` |
+| `ScheduleLifetimeTooLong` | `the schedule would last longer than a year` |
+| `FirstRunAfterExpiry` | `the first payment would fall after the schedule expires` |
+| `NotScheduleOwner` | `only the schedule's sender can do that` |
+| `ScheduleIsCancelled` | `the schedule is cancelled` |
+| `InvalidTrigger` | `that address can't be a trigger (grant Remesso with the CURRENT_EXECUTOR sentinel)` |
+| `ZeroAddress` | `an address is zero` |
+
+A token's own refusal, `SafeERC20FailedOperation`, reads `the token refused the transfer: the balance or the approval is too low`. Other V5 errors, such as `NotDue`, `RunCapReached`, `NoTriggersLeft` and `TriggeredTooSoon`, appear by name.

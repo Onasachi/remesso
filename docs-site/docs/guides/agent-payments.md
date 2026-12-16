@@ -10,7 +10,7 @@ There are two roles:
 - **The person** owns the money. They create a **policy** on the `RemessoAgentAllowance` contract that names the agent's address: one token, a cap per payment, a cap per day, an expiry, and optionally the only recipients allowed.
 - **The agent** holds its own key and calls `pay`. The contract moves the tokens straight from the person's wallet to the recipient, and refuses anything outside the policy.
 
-Agent payments carry no fee: what the agent pays is what arrives. The contract has no owner and no admin. Nobody but a policy's owner can change it, and nobody but its agent can spend under it.
+Agent payments carry no fee: what the agent pays is what arrives. The contract has no owner and no admin. Nobody but a policy's owner can change it, and nobody but its agent can spend under it. It is verified on Celoscan and has not been audited by a person, so start with small caps.
 
 ## Create a policy
 
@@ -28,7 +28,7 @@ const { id, hash, approveHash } = await person.policies.create({
 console.log(`policy ${id}: approval ${approveHash}, policy ${hash}`);
 ```
 
-Like a schedule, this is two transactions: an approval for the allowance contract, then the policy itself.
+This is two transactions: an approval for the allowance contract, then the policy itself.
 
 | Option | Required | What it is |
 |---|---|---|
@@ -175,7 +175,7 @@ const store: PaymentStore = {
 };
 ```
 
-Pass it as `createRemesso({ account, store })`. The built-in stores keep records for 30 days, up to 1,000 of them.
+Pass it as `createRemesso({ account, store })`. The built-in stores never drop a record that has an idempotency key or a payment that hasn't settled. Settled payments without a key are kept for 30 days, up to 1,000 of them.
 
 ## Memos
 
@@ -187,7 +187,7 @@ To pay a [payment request](./payment-requests.md), use `agent.requests.pay(reque
 
 **A local account.** Agent payments are signed before they are sent, so the client needs an account made with `privateKeyToAccount`. A browser wallet's `walletClient` can create policies and schedules, but `pay` throws [`no_account`](../reference/errors.md#no_account).
 
-**A little CELO for gas.** The tokens move from the person's wallet, but the agent's key sends the transaction and pays its gas, about 85,000 gas per payment. With too little CELO, an agent that holds some of the policy's token pays gas in that token instead, if it is one that can (USDT, USDC, USDm, USA₮). Otherwise `pay` throws [`no_gas`](../reference/errors.md#no_gas). See [Fees, limits and gas](./fees-and-gas.md).
+**A little CELO for gas.** The tokens move from the person's wallet, but the agent's key sends the transaction and pays its gas, about 90,000 gas per payment. With too little CELO, an agent that holds some of the policy's token pays gas in that token instead, if it is one that can (USDT, USDC, USDm, USA₮). Otherwise `pay` throws [`no_gas`](../reference/errors.md#no_gas). See [Fees, limits and gas](./fees-and-gas.md).
 
 ## What the policy refuses
 
@@ -210,4 +210,5 @@ The SDK checks `spendable` before simulating, so an amount over what the policy 
 
 - [AI agent budget](../use-cases/ai-agent-budget.md): a complete agent that pays under a policy.
 - [Payment requests](./payment-requests.md): pay a request as an agent, or decline it for the person.
+- [Build an agent-to-agent app](./agent-to-agent.md): `remittances.send` with `funding: "policy"`, which also pays requests and signed invoices exactly.
 - [Payment events](./payment-events.md): see each `Paid` event, with its memo.

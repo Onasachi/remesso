@@ -102,15 +102,21 @@ Without `fetchText`, a remote file isn't read: `profile` is `null` and `note` sa
 
 ## Pay the agent you found
 
-Once you have `found.wallet`, pay it as you would any address.
+Once you have `found.wallet`, pay it as you would any address. `agents.pay` does the lookup and the checks in one call; see [Pay a registered agent](./agent-to-agent.md#pay-a-registered-agent).
 
-**On a schedule**, as the payer:
+**From your own wallet**, once per idempotency key:
 
 ```ts
-async function subscribeTo(agentId: bigint) {
+async function payFor(agentId: bigint, order: string) {
   const found = await payer.agents.find(agentId);
   if (!found.wallet) throw new Error(found.note);
-  return await payer.schedules.create({ to: found.wallet, amount: "5", token: "USDT", every: "month", runs: 6 });
+  return await payer.remittances.send({
+    funding: "wallet",
+    to: found.wallet,
+    amount: "5",
+    token: "USDT",
+    idempotencyKey: `agent-${agentId}-${order}`,
+  });
 }
 ```
 
@@ -124,4 +130,4 @@ async function payInvoice(agentId: bigint, invoice: string) {
 }
 ```
 
-When the profile says `reference: { required: true }`, the agent expects each payment to carry the reference of a request it sent you. Ask it for a [payment request](./payment-requests.md), then answer that request: an agent pays it with `requests.pay(id)`, which puts the reference in the payment's memo, and a schedule answers it through `schedules.create({ request: id })`.
+When the profile says `reference: { required: true }`, the agent expects each payment to answer a request it sent you. Ask it for a [payment request](./payment-requests.md), then pay that request: from a wallet with `remittances.send` and its `requestId`, or as an agent under a policy with `requests.pay(id)`, which puts the reference in the payment's memo.

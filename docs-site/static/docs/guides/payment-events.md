@@ -4,13 +4,13 @@
 
 Source: https://docs.remesso.xyz/docs/guides/payment-events
 
-This guide shows how to read payment events: every schedule payment and agent payment to or from an address, as Remesso records it from Celo, with no node of your own.
+This guide shows how to read payment events: every wallet payment and agent payment to or from an address, as Remesso records it from Celo, with no node of your own.
 
 ## What is a payment event?
 
 Remesso's indexer reads the executor and allowance contracts every minute and records each log as a payment event. That covers every way money moves through Remesso:
 
-- a schedule's payment, whether Remesso's executor sent it on time or a trigger brought it forward;
+- a payment from a wallet, which is a run of a `RemessoExecutorV5` schedule: a wallet payment from `remittances.send` is a schedule of one payment that its payer runs at once;
 - an agent's payment under a policy;
 - a schedule or policy being created, and a policy being revoked.
 
@@ -132,21 +132,23 @@ Amounts and ids are strings, because an 18-decimal amount doesn't fit in a JavaS
 | `from`, `to`, `agent` | address or null | The payer, the recipient and the paying agent, as the table above sets them. |
 | `token` | address or null | The token that arrived. |
 | `amount` | string or null | Base units after the fee: what the recipient received. |
-| `amountIn` | string or null | For a run, base units before the fee: what left the payer. |
+| `amountIn` | string or null | For a run, base units before the fee: what left the payer. For `schedule_created`, the same per payment. |
 | `memo`, `memoText` | string or null | A policy payment's 32-byte memo, and the same as text when it is plain text. A request's reference travels here. |
-| `requestId` | string or null | The payment request this payment answered, if any. |
-| `invoiceId` | string or null | The registered invoice it settled, if any. |
+| `requestId` | string or null | The [payment request](./payment-requests.md) this payment answered, or `null`. |
+| `invoiceId` | string or null | The [registered invoice](../reference/client.md#invoices) it settled, or `null`. |
 | `runNumber` | number or null | Which payment of the schedule this run was, from 1. |
-| `early` | boolean or null | For a run, whether a trigger brought it forward. |
+| `early` | boolean or null | For a run, whether it was sent with `runNow`, by its payer or a trigger they named, rather than by Remesso's executor. Since Remesso's executor stopped sending payments on 11 December 2026, every new run is `true`, wallet payments from `remittances.send` included. |
 | `details` | object | Facts specific to the kind (below). |
 | `txHash`, `logIndex` | string, number | The transaction and the log inside it. Together they identify the event. |
 | `blockNumber`, `blockHash`, `blockTime` | number, string, string | Where and when it was mined. |
 | `final` | boolean | At or below Celo's finalized block. |
 | `removed` | boolean | Undone by a reorg. |
 
+`requestId` and `invoiceId` are looked up each time you read, never stored on the event: a request answered after its payment was indexed shows up on the next read without moving `seq`. Servers before 11 December 2026 don't send them.
+
 What `details` holds depends on the kind:
 
-- `run`: `nextRunAt`, the Unix time the next payment is due. An early payment adds `triggeredBy` and `triggersLeft`.
+- `run`: `nextRunAt`, the Unix time the next payment would be due. A payment sent with `runNow` adds `triggeredBy`, the address that called it, and `triggersLeft`.
 - `schedule_created`: `interval` (seconds), `maxRuns`, `expiresAt`, `minRateE6`, `payoutType`, `feeBps`, `fundingToken`, and `builderCodes`: the integrator codes read from the transaction that created it (see [builder codes](./builder-codes.md)). Events recorded before 25 October 2026 have no `builderCodes`.
 - `policy_created`: `perPayment`, `perDay`, `expiresAt` and `allowlistOnly`.
 
