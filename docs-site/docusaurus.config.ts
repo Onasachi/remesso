@@ -13,7 +13,7 @@ const REPO = "https://bitbucket.org/crackedstudios/remesso";
 
 const config: Config = {
   title: "Remesso SDK",
-  tagline: "Recurring and agent payments on Celo, in TypeScript.",
+  tagline: "Agent payments on Celo, in TypeScript: ask, pay once, prove it on-chain.",
   favicon: "img/favicon.svg",
 
   future: {
@@ -72,7 +72,7 @@ const config: Config = {
   themeConfig: {
     image: "img/social-card.png",
     metadata: [
-      { name: "keywords", content: "remesso, celo, stablecoin, recurring payments, agent payments, typescript, sdk, viem" },
+      { name: "keywords", content: "remesso, celo, stablecoin, agent payments, payment requests, invoices, typescript, sdk, viem" },
     ],
     colorMode: {
       respectPrefersColorScheme: true,

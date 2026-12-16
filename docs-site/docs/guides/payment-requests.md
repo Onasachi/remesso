@@ -1,17 +1,19 @@
 ---
 title: Payment requests
-description: Ask a wallet to pay you, follow the request until it is paid, and answer or decline requests sent to you.
+description: Ask a wallet to pay you once, follow the request until it is paid, and answer or decline requests sent to you.
 ---
 
-A payment request asks a wallet to pay you: an amount, a token and, if you like, a cadence and a number of payments. This page covers sending one, following it until it is paid, and the payer's side, answering or declining.
+A payment request asks a wallet to pay you once: an amount and a token. This page covers sending one, following it until it is paid, and the payer's side, answering or declining.
 
-A request is free to send and needs no account with Remesso. It lands in the payer's Remesso inbox, and you get a link that opens their payment form filled in. A request can't move money. Nothing is authorised until the payer signs in their own wallet.
+A request is free to send and needs no account with Remesso. It lands in the payer's Remesso inbox, and you get a link to the request's page, where the payer reviews it and pays. A request can't move money. Nothing is paid until the payer signs and sends the payment from their own wallet, or their agent pays under a policy. Remesso sends no payment for anyone.
+
+To be paid again, send a new request each time. Since 11 December 2026 Remesso refuses requests with a cadence or more than one payment.
 
 ## How a request is answered
 
 A request can be answered in two ways:
 
-- **By a schedule.** The payer signs a schedule for the terms, in the Remesso app or with the SDK, and it is reported against the request.
+- **From the payer's wallet.** The payer pays with [`remittances.send`](./agent-to-agent.md#2-the-buyer-pays-from-its-own-wallet) and the request's id, or with Pay in the Remesso app. Either creates a one-payment schedule, reports it against the request, and runs it.
 - **By an agent payment.** The payer's agent pays through a [policy](./agent-payments.md), with the request's reference in the memo.
 
 A request has a status:
@@ -24,7 +26,7 @@ A request has a status:
 | `declined` | The payer, or their agent, turned it down with a signature. |
 | `expired` | Still pending after 30 days. |
 
-**Accepted is not paid.** A schedule can be accepted days before its first payment, and that payment can still fail. A request counts as paid only once a payment with a transaction answers it. That shows in `payment.state`, described in [Check where a request stands](#check-where-a-request-stands).
+**Accepted is not paid.** A schedule answers a request when it is reported, before its payment runs, and the payer may never run it. A request counts as paid only once a payment with a transaction answers it. That shows in `payment.state`, described in [Check where a request stands](#check-where-a-request-stands).
 
 ## Ask to be paid
 
@@ -33,10 +35,8 @@ const req = await receiver.requests.create({
   payer: "0xTheirWallet",
   amount: "50",
   token: "USDT",
-  every: "month",
-  runs: 12,
   from: "Ada's studio",
-  note: "Monthly retainer",
+  note: "December retainer",
 });
 console.log(req.id, req.reference);
 console.log(req.link); // send it however you already reach them
@@ -46,10 +46,9 @@ console.log(req.link); // send it however you already reach them
 |---|---|---|
 | `payer` | Yes | The wallet you are asking to pay. |
 | `to` | No | Where you want to be paid. Default: this account. |
-| `amount` | No | What you want to receive per payment, as a decimal string. The payer covers the fee on top. |
-| `token` | No | The token, one of those schedules accept. |
-| `every` | No | `"week"`, `"fortnight"`, `"month"` or `"quarter"`. |
-| `runs` | No | How many payments, 1 to 9,999. |
+| `amount` | No | What you want to receive, as a decimal string. A wallet payer covers the fee on top. |
+| `token` | No | The token, one of those the contract accepts for payments. |
+| `every`, `runs` | No | Leave them out. Remesso refuses `every`, and `runs` other than 1. |
 | `from` | No | Who is asking, shown to the payer. Up to 40 characters. |
 | `note` | No | Why, up to 120 characters. |
 
@@ -57,7 +56,7 @@ Anything you leave out, the payer chooses. `create` returns:
 
 - `id`: the request's id, which every other call takes;
 - `reference`: the id without its dashes, 32 characters, which an agent payment carries in its memo to answer the request;
-- `link`: the payer's form, prefilled;
+- `link`: the request's page in the Remesso app, at `/r/<id>`;
 - `status`: `"pending"`.
 
 **A wallet can have at most 10 live requests**, meaning pending and under 30 days old. Beyond that, `create` throws [`refused`](../reference/errors.md#refused) until the payer answers or declines some, or they expire. The cap protects the payer's inbox.
@@ -68,7 +67,7 @@ Requests are public to anyone who names the payer's address, the way an invoice 
 
 ## Share the link
 
-The link opens `remesso.xyz/schedules/new` with the request's terms filled in. It also carries `req=`, the request's id, so the schedule the payer signs from it is reported against your request. The form tells the payer a link filled it, and they review every field before signing.
+The link opens the request's own page: who is asking, the amount and token, and a Pay button. Paying from that page reports the payment against your request. The address being paid isn't shown on the page, and the payer reviews the payment in their wallet before signing.
 
 Send the link however you already reach the payer: by email, in a chat, or as a QR code. The request also shows in their Remesso inbox, so a payer who opens the app sees it without the link.
 
@@ -83,27 +82,38 @@ for (const r of await payer.requests.list()) {
 }
 ```
 
-`list(payer?)` defaults to this account. A read-only client can pass any address. Each entry has the request's `id`, `reference`, `to`, `amount`, `token`, `intervalSeconds`, `runs`, `from`, `note`, `status` and `createdAt`. It lists live requests only: pending and under 30 days old.
+`list(payer?)` defaults to this account. A read-only client can pass any address. Each entry has the request's `id`, `reference`, `to`, `amount`, `token`, `intervalSeconds`, `runs`, `from`, `note`, `status` and `createdAt`. It lists live requests only, pending and under 30 days old, the newest 20.
 
-## Answer with a schedule
+## Pay a request from a wallet
 
-As the payer, create a schedule from the request. Its terms fill whatever you leave out, and the SDK reports the schedule against the request:
+As the payer, pay the request with `remittances.send`. The terms must match the request exactly, and the request's id doubles as a safe idempotency key:
 
 ```ts
-const s = await payer.schedules.create({ request: requestId });
-console.log(`schedule ${s.id}`, s.request); // { status: "accepted", signed: { … } }
+const r = await payer.requests.get(requestId);
+if (!r.requested.amount || !r.requested.token) throw new Error("the request leaves the amount or token to the payer");
+const sent = await payer.remittances.send({
+  funding: "wallet",
+  to: r.requested.to,
+  amount: r.requested.amount,
+  token: r.requested.token,
+  requestId,
+  idempotencyKey: `request:${requestId}`,
+});
+console.log(sent.status, sent.hash);
 ```
 
-The request's amount is what the recipient receives, so the SDK sends that amount plus the fee. The answer is `accepted` when every term matches, and `accepted_with_changes` when the schedule differs in token, amount, cadence or number of payments. `signed.changed` names which.
+The request's amount is what the recipient receives, so the payer's wallet sends that amount plus the 0.25% fee. The SDK creates a one-payment schedule, reports it against the request, then approves and runs it. [Build an agent-to-agent app](./agent-to-agent.md#2-the-buyer-pays-from-its-own-wallet) covers retries and what a `pending` result means.
 
-If you created the schedule another way, report it yourself:
+### Report a schedule yourself
+
+If you created the schedule another way, with [`schedules.create`](./schedules.md) or straight on the contract, report it:
 
 ```ts
 const answer = await payer.requests.answer(requestId, scheduleId);
-console.log(answer.status, answer.signed);
+console.log(answer.status, answer.signed, answer.payment);
 ```
 
-The backend may not see a new schedule for a few seconds, because a node behind Celo's RPC can answer from an earlier block. `answer` retries for up to 90 seconds while the backend says the schedule hasn't been seen yet, and after a server error. Answering again with the same schedule is safe: it returns the first answer.
+The answer is `accepted` when every term matches, and `accepted_with_changes` when the schedule differs in token, amount, cadence or number of payments. `signed.changed` names which. The backend may not see a new schedule for a few seconds, because a node behind Celo's RPC can answer from an earlier block. `answer` retries for up to 90 seconds while the backend says the schedule hasn't been seen yet, and after a server error. Answering again with the same schedule is safe: it returns the first answer.
 
 A schedule answers a request only if all of these hold. Otherwise `answer` throws [`conflict`](../reference/errors.md#conflict) with the reason:
 
@@ -111,6 +121,21 @@ A schedule answers a request only if all of these hold. Otherwise `answer` throw
 - it pays the address that asked;
 - it was created after the request;
 - it doesn't already answer another request.
+
+Reporting doesn't pay. The payer still sends the payment with `runNow`; see [Send each payment](./schedules.md#send-each-payment).
+
+### Tell Remesso about a schedule
+
+A schedule that answers no request can be reported with `notify`, so Remesso records it in seconds rather than at its next scan of the contract:
+
+```ts
+const seen = await payer.requests.notify(scheduleId);
+console.log(seen.payment, seen.reason ?? "");
+```
+
+`notify` reads the schedule from the chain, so it can't change anything the payer signed, and it is safe to repeat. While the backend's node hasn't seen the schedule yet, it retries for up to 30 seconds. Remesso's indexer finds every new schedule within about a minute anyway, so `notify` only makes that sooner.
+
+`payment`, from `notify` and `answer`, is the schedule as Remesso mirrors it: `scheduled` (its date is still ahead), `sending` (its date has come), `completed` (every payment made) or `not_runnable`, with `reason`. Remesso sends no payment, so `sending` means only that the payment is due: it goes out when the payer calls `runNow`.
 
 ## Pay a request as an agent
 
@@ -157,9 +182,9 @@ for (const tx of paid.payment?.txs ?? []) {
 
 - it throws [`refused`](../reference/errors.md#refused) if the request is declined or expires;
 - it throws [`timeout`](../reference/errors.md#timeout) if it isn't paid within `timeoutMs`, 20 minutes by default;
-- it takes an `AbortSignal` as `signal`, and `intervalMs` to change how often it checks.
+- it takes an `AbortSignal` as `signal`, `intervalMs` to change how often it checks, and `final`.
 
-Allow for the first payment of a schedule. Remesso's sync finds a schedule created outside its app within about five minutes, and the payment follows within a minute. In a server, [webhooks](./webhooks.md) tell you the moment a payment lands, without polling.
+Remesso's indexer sees a payment within about a minute of it landing. Pass `final: true` to wait until a payment's block is finalized, typically 20 to 30 minutes later. In a server, [webhooks](./webhooks.md) tell you when a payment lands, without polling.
 
 ## Check where a request stands
 
@@ -169,32 +194,32 @@ console.log(r.status, r.payment?.state ?? "not answered yet");
 if (r.payment?.state === "failed") console.log("the last attempt failed:", r.payment.reason);
 ```
 
-`get(id)` returns the request's `status`, the `payer` asked, the `requested` terms, the `signed` terms once answered, and `payment`:
+`get(id)` returns the request's `status`, the `payer` asked, the `requested` terms, the `signed` terms once answered, the `invoiceId` of an invoice registered for it, and `payment`:
 
 | `payment.state` | What it means |
 |---|---|
 | `null` | Not answered yet. |
-| `"scheduled"` | Answered by a schedule, and nothing paid yet: its first payment hasn't come due. |
+| `"scheduled"` | Answered, and no payment seen yet: a schedule that hasn't been run, or a policy payment the indexer hasn't recorded. |
 | `"paid"` | At least one payment landed. `payment.txs` lists each, with `txHash`, `amount`, `final` and `blockTime`. |
-| `"failed"` | Answered by a schedule whose last attempt failed. `payment.reason` says why, for example a balance below one payment. |
+| `"failed"` | Answered by a schedule whose last attempt by Remesso's executor failed, with `payment.reason`. The executor no longer sends payments, so new requests don't reach this state. |
 
 For a schedule, `payment.schedule` gives its contract and id.
 
 ## Pay links
 
-A pay link fills in the payer's form, like a request's link, but it creates no request: nothing reaches their inbox, and nothing is tracked unless the link carries a request id. Build one with `payLink`, and read one with `parsePayLink`:
+A pay link opens the Remesso app's Pay form filled in, but it creates no request: nothing reaches the payer's inbox, and nothing is tracked unless the link carries a request id. The form makes one payment. Build a link with `payLink`, and read one with `parsePayLink`:
 
 ```ts
 import { parsePayLink, payLink } from "remesso-sdk";
 
 // To this account, at the client's app origin.
-const mine = receiver.payLink({ amount: "25", token: "USDT", every: "month", runs: 6, from: "Ada's studio" });
+const mine = receiver.payLink({ amount: "25", token: "USDT", from: "Ada's studio", note: "Logo design" });
 
 // To any address.
 const theirs = payLink({ to: process.env.RECIPIENT!, amount: "10", token: "USDC" });
 
 const fields = parsePayLink(mine);
-console.log(fields.to, fields.amount, fields.token, fields.intervalSeconds, fields.runs);
+console.log(fields.to, fields.amount, fields.token, fields.note);
 ```
 
 A link is input from a stranger, so `parsePayLink` keeps only what validates, the same rules as the app's form:
@@ -202,16 +227,15 @@ A link is input from a stranger, so `parsePayLink` keeps only what validates, th
 - an address;
 - `from` cut to 40 characters, and a note cut to 120;
 - a positive decimal amount;
-- a token that schedules accept;
-- a cadence the form offers;
-- `runs` from 1 to 9,999;
+- a token the contract accepts for payments;
+- a cadence and `runs` from 1 to 9,999, which older links carry;
 - a request id.
 
-It drops anything else. A link can't create a schedule, approve an allowance or sign anything.
+It drops anything else. The app's form ignores a cadence and `runs` and asks for one payment, and `payLink` still writes them if you pass `every` or `runs`, so leave them out. A link can't approve an allowance, sign anything or send a payment.
 
 ## Next steps
 
-- [Pay on a schedule](./schedules.md): everything `schedules.create` takes.
+- [Build an agent-to-agent app](./agent-to-agent.md): pay a request from a wallet or a policy, exactly once.
 - [Agent payments](./agent-payments.md): policies, and paying exactly once.
 - [Webhooks](./webhooks.md): be told when a request's payment lands.
 - [Bill a client monthly](../use-cases/freelancer-retainer.md): a complete requester.

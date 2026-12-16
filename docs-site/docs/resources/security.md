@@ -6,14 +6,20 @@ description: What the contracts guarantee, what Remesso operates and can't do, a
 
 Remesso is built so that the money path depends on contracts, not on trusting Remesso. This page sets out what is enforced, what is operated, and what is left to you.
 
+## Contract status
+
+`RemessoExecutorV5` and `RemessoAgentAllowance` are live on Celo mainnet and their source is verified on the block explorer. They are tested, but **no person has audited them**. Size what you move through them accordingly. Their addresses are in [contracts](../reference/contracts.md).
+
 ## What the contracts enforce
 
-**Schedules (`RemessoExecutorV5`)**
+**Payments from a wallet and schedules (`RemessoExecutorV5`)**
 
-- A schedule's recipient, amount, cadence, number of payments and expiry are fixed when the payer signs. No one can change them, including Remesso and the contract's owner.
-- Each payment moves only when it is due, and never more than the amount signed.
-- A payment can come early only if the payer granted a trigger. A trigger brings the next payment forward; it never adds one.
+- A schedule's recipient, amount, token, cadence, number of payments and expiry are fixed when the payer signs. No one can change them, including Remesso and the contract's owner. A payment from a wallet is a schedule capped at one payment.
+- Each payment moves only when it is due or brought forward, and never more than the amount signed.
+- A payment can be brought forward only by the payer or a trigger the payer named, and only as many times as the payer allowed. It moves the next payment earlier; it never adds one.
 - The payer can pause, resume or cancel at any time, and revoking the token approval stops every future payment.
+- The fee is pinned in each schedule when it is signed, and capped at 0.5% in the contract's code.
+- The contract's owner can pause it, which stops every payment, and change settings for new schedules: which tokens they may use and their fee. It can also change which key is Remesso's executor and where the fee is paid. It can't change a signed schedule or redirect a payment.
 
 **Agent policies (`RemessoAgentAllowance`)**
 
@@ -23,24 +29,25 @@ Remesso is built so that the money path depends on contracts, not on trusting Re
 
 ## What Remesso operates
 
-- **The executor**, a backend service with a hot key that sends payments when they are due. The key pays gas and nothing else: the contract decides what each payment is.
+Remesso's backend sends no payment for anyone. It runs:
+
 - **The indexer**, which reads the contracts and records payment events.
 - **Webhooks**, signed deliveries of those events.
-- **Payment requests**, which are notes asking to be paid. No request can authorise or move money.
+- **Payment requests and registered invoices**, which are notes asking to be paid. No request can authorise or move money.
 
-If any of these stopped, scheduled payments would wait and events would stop arriving, but no payment could go to the wrong place or for the wrong amount.
+If any of these stopped, events would stop arriving, but payers and agents could still pay, and no payment could go to the wrong place or for the wrong amount. Check a payment on the chain with `receipts.verify` before you deliver anything of value, rather than trusting an event alone.
 
 ## What you are responsible for
 
 ### Keys
 
 - Keep private keys out of code and repositories. Load them from the environment or a secrets manager.
-- Use a separate key for each role: the wallet that pays on a schedule, an agent's key, and a receiving address.
+- Use a separate key for each role: the wallet that pays, an agent's key, and a receiving address.
 - An agent's key should hold only CELO for gas. It spends the person's tokens through its policy, not its own balance.
 
 ### Approvals
 
-- `schedules.create` approves the schedule's total and `policies.create` approves the budget, each on top of what is already approved. Keep approvals close to what you intend to pay.
+- A payment from a wallet approves its own amount, `schedules.create` approves the schedule's total and `policies.create` approves the budget, each on top of what is already approved. Keep approvals close to what you intend to pay.
 - To stop everything at once, revoke the token approval for the contract.
 
 ### Webhooks
@@ -53,7 +60,7 @@ If any of these stopped, scheduled payments would wait and events would stop arr
 ### Agent payments
 
 - Give every payment an idempotency key, so a retry after a timeout can't pay twice.
-- Keep payment records with `fileStore` or your own store, not in memory, for any agent that restarts.
+- Keep payment records on disk (`fileStore`, `fileRemittanceStore`) or in Postgres, not in memory, for any agent that restarts.
 - Set the tightest policy that works: a low cap per payment and per day, a short expiry and a recipient list when you know who will be paid.
 
 ## Reporting a vulnerability

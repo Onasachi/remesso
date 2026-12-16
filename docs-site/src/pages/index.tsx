@@ -13,41 +13,41 @@ import { privateKeyToAccount } from "viem/accounts";
 const key = process.env.PAYER_KEY as \`0x\${string}\`;
 const payer = createRemesso({ account: privateKeyToAccount(key) });
 
-// Signed once. Remesso sends each payment when it is due.
-const schedule = await payer.schedules.create({
-  to: process.env.RECIPIENT!,
-  receive: "250", // what arrives each month, after the fee
+// Sent by the payer, once, however often it is retried.
+const sent = await payer.remittances.send({
+  funding: "wallet",
+  to: process.env.RECEIVER!,
+  amount: "250", // what the receiver gets; the 0.25% fee is added on top
   token: "USDT",
-  every: "month",
-  runs: 12,
+  idempotencyKey: "invoice-1042",
 });`;
 
 const BLOCKS = [
   {
-    title: "Schedules",
-    to: "/docs/guides/schedules",
-    text: "A payer signs a fixed amount to a fixed address on a fixed cadence, once. Remesso sends each payment when it is due, and nothing can change its terms.",
+    title: "Payment requests and invoices",
+    to: "/docs/guides/payment-requests",
+    text: "Ask a wallet to pay an exact amount in one token, or sign an invoice for an order. Know which request or invoice each payment answered.",
+  },
+  {
+    title: "Payments that happen once",
+    to: "/docs/guides/agent-to-agent",
+    text: "Pay from a wallet or from a person's spending policy. A retry with the same key continues the same payment and never sends a second one.",
   },
   {
     title: "Agent payments",
     to: "/docs/guides/agent-payments",
-    text: "A person caps what their AI agent can spend: per payment, per day, until a date. The contract refuses the rest, and a retried payment pays once.",
+    text: "A person caps what their AI agent can spend: one token, per payment, per day, until a date. The contract refuses the rest.",
   },
   {
-    title: "Payment requests",
-    to: "/docs/guides/payment-requests",
-    text: "Ask a wallet to pay you, send a link that opens their form filled in, and know when the payment arrives.",
-  },
-  {
-    title: "Events and webhooks",
+    title: "Events, webhooks and receipts",
     to: "/docs/guides/webhooks",
-    text: "Every payment to an address, read from the chain and delivered to your server signed, with finality and reorgs handled.",
+    text: "Every payment to an address, read from the chain and delivered to your server signed. Verify any payment on Celo before you deliver.",
   },
 ];
 
 const USE_CASES = [
   { title: "Subscriptions for your app", to: "/docs/use-cases/subscriptions" },
-  { title: "Pay a team on a schedule", to: "/docs/use-cases/payroll" },
+  { title: "Pay a team every month", to: "/docs/use-cases/payroll" },
   { title: "Send money home every month", to: "/docs/use-cases/remittances" },
   { title: "Bill a client every month", to: "/docs/use-cases/freelancer-retainer" },
   { title: "A weekly allowance", to: "/docs/use-cases/family-allowance" },
@@ -55,9 +55,9 @@ const USE_CASES = [
 ];
 
 const STEPS = [
-  { n: "1", title: "Sign once", text: "The payer approves the contract and creates a schedule from their own wallet." },
-  { n: "2", title: "Remesso sends each payment", text: "When a payment is due, Remesso's executor asks the contract to send it. The executor pays the gas." },
-  { n: "3", title: "You hear about it", text: "Your server receives a signed webhook, then a second one when Celo finalizes the block." },
+  { n: "1", title: "Ask", text: "The payee sends a payment request or a signed invoice: an exact amount, one token, one payer." },
+  { n: "2", title: "The payer pays", text: "From their own wallet, or through their agent within the limits they signed. Remesso sends no payment for anyone." },
+  { n: "3", title: "You hear about it, and check it", text: "Your server receives a signed webhook naming the request it answered, then a second one when Celo finalizes the block." },
 ];
 
 function Hero(): ReactNode {
@@ -67,11 +67,11 @@ function Hero(): ReactNode {
         <div>
           <p className={styles.eyebrow}>remesso-sdk · TypeScript · Celo</p>
           <Heading as="h1" className={styles.title}>
-            Recurring and agent payments, in a few lines of TypeScript.
+            Agent payments on Celo, in a few lines of TypeScript.
           </Heading>
           <p className={styles.lead}>
-            A payer signs once. Remesso sends each payment when it is due, and your server hears about it from a signed
-            webhook. Stablecoins and local currencies, on Celo.
+            Ask to be paid, pay once however often an agent retries, and prove every payment on-chain, within limits a
+            person sets. Stablecoins and local currencies, on Celo. Remesso never holds the money.
           </p>
           <div className={styles.actions}>
             <Link className="button button--primary button--lg" to="/docs/quickstart">
@@ -187,7 +187,7 @@ function Facts(): ReactNode {
 export default function Home(): ReactNode {
   const { siteConfig } = useDocusaurusContext();
   return (
-    <Layout title={siteConfig.title} description="remesso-sdk: recurring and agent payments in stablecoins on Celo, in TypeScript.">
+    <Layout title={siteConfig.title} description="remesso-sdk: agent payments in stablecoins on Celo, in TypeScript: requests, invoices, payments that happen once, webhooks and on-chain receipts.">
       <Hero />
       <main>
         <Blocks />

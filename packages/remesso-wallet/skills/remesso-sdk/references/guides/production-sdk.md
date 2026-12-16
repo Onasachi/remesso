@@ -6,7 +6,7 @@ Source: https://docs.remesso.xyz/docs/guides/production-sdk
 
 The [agent-to-agent guide](./agent-to-agent.md) covers one buyer and one seller. This page covers what a service needs around them: several workers sharing a key, quotes and deadlines, signed invoices, recovery after a crash, and local development.
 
-The APIs on this page need `remesso-sdk` 0.3.0 or later.
+The APIs on this page need `remesso-sdk` 0.3.0 or later; `invoices.register` needs 0.3.2.
 
 ## Try both funding models locally
 
@@ -106,7 +106,7 @@ A payment cancelled or expired this way is reported as not paid only once that i
 
 A signed invoice is the recipient's EIP-712 signature over the exact payer, recipient, token, amount, order id, a random nonce, and when it was issued and expires. The payer can check it was signed by the recipient before paying.
 
-`create()` also creates a backend request with the same terms and signs it. `sign()` signs without one.
+`create()` also creates a one-payment request with the same terms, signs it, and registers the invoice with Remesso, so the payment that settles it carries the invoice's id (`invoiceId`) in [payment events](./payment-events.md) and [webhooks](./webhooks.md). `sign()` signs without a request and registers nothing.
 
 ```ts
 const invoice = await receiver.invoices.create({
@@ -126,6 +126,16 @@ console.log(terms.id, sent.status, sent.hash);
 ```
 
 For policy funding the invoice names the policy owner as the payer, and the agent pays with `invoices.pay(invoice, { funding: "policy", policyId })`.
+
+Registration in `create()` is best effort: the invoice is valid and payable without it. To register one yourself, for instance an invoice made with `sign()`, call `register`. It checks the recipient's signature, and registering the same invoice again gives the same answer:
+
+```ts
+import type { SignedInvoice } from "remesso-sdk";
+
+declare const signed: SignedInvoice;
+const { invoiceId, reference, requestId: boundTo } = await receiver.invoices.register(signed);
+console.log(invoiceId, reference, boundTo ?? "no request");
+```
 
 `pay` quotes the payment before anything else, and refuses one that can't be made now or that would debit more than `maxDebit`. It then reserves the invoice for this payment route, signer and key, so no other route can pay it as well. A retry after the invoice expired still reports a payment made while it was valid. Keep that reservation after a payment whose outcome is uncertain. The default reservation store is memory; workers share the Postgres one.
 
@@ -249,7 +259,7 @@ The SDK passes the exact transaction, its Celo encoding and its hash, including 
 
 ## Agent tools
 
-`remesso-sdk/tools` gives an agent framework tools with JSON schemas and structured results. They return no wallet objects or signed bytes, and a URL in an error keeps only its host. Tools that pay are off by default:
+`remesso-sdk/tools` gives an agent framework tools with JSON schemas and structured results. They return no wallet objects or signed bytes, and a URL in an error keeps only its scheme and host, except Remesso's own and Celoscan's. Tools that pay are off by default:
 
 ```ts
 import { createAgentTools } from "remesso-sdk/tools";

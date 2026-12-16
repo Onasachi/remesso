@@ -1,10 +1,10 @@
 # Tokens and limits
 
-> The tokens a schedule can pay in, their decimals and addresses, the executor's per-payment limits, and which tokens can pay gas.
+> The tokens a payment can be made in, their decimals and addresses, the per-payment limits, and which tokens can pay gas.
 
 Source: https://docs.remesso.xyz/docs/reference/tokens-and-limits
 
-These are the tokens Remesso's executor accepts for new schedules, with the bounds it applies to each payment. The table is generated from the live deployment.
+These are the tokens `RemessoExecutorV5` accepts for new schedules, and so for wallet payments, with the bounds Remesso applies to each payment. The table is generated from the live deployment.
 
 | Token | Currency | Decimals | Per payment, before the fee | Pays gas | Address |
 |---|---|---|---|---|---|
@@ -22,10 +22,10 @@ These are the tokens Remesso's executor accepts for new schedules, with the boun
 
 ## Reading the table
 
-- **Per payment, before the fee.** The executor sends each payment only if its gross amount is between the equivalent of 1 and 1,000 dollars. Local currencies are converted with rough rates rounded down, so the bounds only ever err on the strict side. A schedule outside them is valid on-chain but never runs, so the SDK refuses it before you sign. `runLimits(token)` returns the same bounds in base units.
+- **Per payment, before the fee.** Each payment's gross amount must be between the equivalent of 1 and 1,000 dollars. Local currencies are converted with rough rates rounded down, so the bounds only ever err on the strict side. The contract would take a schedule outside them, but the SDK refuses a schedule or wallet payment outside them before you sign, and Remesso's backend won't record it. `runLimits(token)` returns the same bounds in base units. Agent payments under a policy are bounded by the policy instead.
 - **Decimals differ.** USDT, USDC, USA₮ and cNGN have 6 decimals; USDm and Ripio's wARS, wBRL, wCOP, wMXN, wCLP and wPEN have 18. Pass amounts as decimal strings and let `toUnits` convert them.
 - **Pays gas.** A wallet without CELO can pay transaction fees in these tokens, through Celo's fee abstraction. The SDK does this by itself when the account holds too little CELO and some of the token it is sending. See [fees, limits and gas](../guides/fees-and-gas.md).
-- **Payments are in the same token.** A schedule funded in a token pays out in that token: there is no conversion.
+- **Payments are in the same token.** A payment funded in a token arrives in that token: there is no conversion.
 
 ## Symbols and aliases
 
@@ -49,4 +49,4 @@ What a recipient's wallet displays matters as much as what the contract accepts.
 
 ## Changes
 
-New schedules can use a token only once the contract allows it, and the SDK reads that from the contract before creating a schedule. When the list changes, this page and the SDK's generated deployment change with it.
+A new schedule or wallet payment can use a token only once the contract allows it, and the SDK reads that from the contract before creating one. When the list changes, this page and the SDK's generated deployment change with it.

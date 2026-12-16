@@ -4,7 +4,7 @@
 
 Source: https://docs.remesso.xyz/docs
 
-`remesso-sdk` is a TypeScript library for payments in stablecoins on Celo, between people and between agents. A payer signs once and Remesso's executor sends each payment when it is due; an agent pays from its own wallet or within a policy a person set; and the recipient checks every payment on the chain and hears about it from a signed webhook.
+`remesso-sdk` is a TypeScript library for payments in stablecoins on Celo, made by apps and AI agents. With it, an app or an agent asks to be paid, pays another one, and proves every payment on the chain, within limits a person sets. Remesso never holds the money, and it sends no payment on anyone's behalf: every payment is sent by its payer, from their own wallet or by their agent within a policy they signed.
 
 To build one agent that sells and another that pays it, start with [Build an agent-to-agent app](./guides/agent-to-agent.md). For several workers, signed invoices and recovery after a crash, see [Run an agent service in production](./guides/production-sdk.md).
 
@@ -14,52 +14,52 @@ npm install remesso-sdk viem
 
 ## What you can build
 
-- **Payments on a schedule.** A payer authorises a fixed amount to a fixed address on a fixed cadence: a monthly retainer, a weekly allowance, payroll, a remittance home. Remesso sends each payment when it is due. Nobody can change the recipient, the amount or the cadence afterwards; cancelling is the only edit.
-- **Payments by an agent, within limits.** A person grants their AI agent's key a policy: one token, a cap per payment and per day, an expiry, optionally a list of the only recipients allowed. The agent pays from the person's wallet, and the contract refuses anything outside the policy. A payment retried with the same idempotency key pays once.
-- **Getting paid.** Ask a wallet to pay you with a payment request, share a link that opens the payer's form filled in, and see when the payment arrives.
-- **Knowing you were paid.** Payment events and signed webhooks tell you about every payment to an address, without running a node or an indexer.
-- **Credit for the volume you bring.** Your own ERC-8021 builder code rides on every payment of the schedules your app creates.
+- **Ask.** Ask a wallet to pay you with a payment request, or send a signed invoice with exact terms. A request lands in the payer's Remesso inbox and comes with a link that opens their payment form filled in.
+- **Pay.** Pay an exact amount once, from the payer's own wallet or from a spending policy. A payment retried with the same idempotency key pays once.
+- **Hear.** Payment events and signed webhooks tell you about every payment to an address, and name the request or invoice it paid, without running a node or an indexer.
+- **Prove.** `receipts.verify` checks a payment on the chain, with no key and no trust in Remesso: the payer, the recipient, the token, the amount and, if you ask, finality.
+- **Delegate.** A person grants their AI agent's key a policy: one token, a cap per payment and per day, an expiry, optionally a list of the only recipients allowed. The agent pays from the person's wallet, and the contract refuses anything outside the policy. The contract has no owner and no admin.
+
+Every transaction the SDK sends can also carry your own ERC-8021 builder code, so Celo credits the volume your app brings to you.
 
 ## How a payment moves
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant P as Payer's wallet
+    participant S as Seller
+    participant P as Payer (wallet or agent)
     participant C as Remesso contract
-    participant E as Remesso executor
-    participant R as Recipient
-    participant W as Your webhook
-    P->>C: approve and createSchedule (signed once)
-    loop each time a payment is due
-        E->>C: executeRun(schedule)
-        C->>R: the amount, less the 0.25% fee
-        E-->>W: payment.received (signed)
-    end
-    Note over W: payment.finalized follows once Celo finalizes the block
+    participant I as Remesso indexer
+    S->>P: payment request or signed invoice
+    P->>C: the payment, signed by the payer
+    C->>S: the exact amount asked
+    I-->>S: payment.received (signed webhook)
+    Note over S: payment.finalized follows once Celo finalizes the block
+    S->>C: receipts.verify reads the payment, before delivering
 ```
 
-The payer's signature is the authority. The contract checks every payment against what was signed: the recipient, the amount, the cadence, the number of payments and the expiry. Remesso's executor can only ask the contract to send a payment that is due; it cannot redirect one, enlarge one or send one early unless the payer allowed it.
+The payer's signature is the authority, and the contracts check every payment against it. A payment from a wallet is one the payer signs and sends itself. A payment by an agent is checked against the policy the person signed: the token, the caps, the expiry and the recipient list. Remesso's backend can't send, redirect or enlarge a payment.
 
 ## The building blocks
 
 | | What it is | Who signs | Who pays gas |
 |---|---|---|---|
-| [Schedules](./guides/schedules.md) | A payer's standing instruction, held by the `RemessoExecutorV5` contract | The payer, once | The payer to create it, Remesso's executor for each payment |
-| [Agent payments](./guides/agent-payments.md) | Spending limits a person grants an agent, held by `RemessoAgentAllowance` | The person for the policy, the agent for each payment | The agent |
+| [Payments from a wallet](./guides/agent-to-agent.md) | One exact payment, through the `RemessoExecutorV5` contract, with a 0.25% fee on top | The payer | The payer |
+| [Agent payments](./guides/agent-payments.md) | Spending limits a person grants an agent, held by `RemessoAgentAllowance`. No fee | The person for the policy, the agent for each payment | The agent |
 | [Payment requests](./guides/payment-requests.md) | "Please pay me", with states, stored by Remesso's backend | Nobody: a request moves no money | Nobody |
 | [Payment events](./guides/payment-events.md) and [webhooks](./guides/webhooks.md) | Every payment to or from an address, read from the chain by Remesso's indexer | Nobody | Nobody |
 
 ## Before you start
 
 - You need Node 20 or later, and a little USDT on Celo for your first payment.
-- The SDK runs on a server or in a script with a private key. In a browser it works with the user's own wallet.
-- Wallet-funded sends and schedules follow the executor's per-run limits. Policy payments follow their signed spending caps. See [fees, limits and gas](./guides/fees-and-gas.md).
+- The SDK sends payments from a server or a script with a private key. In a browser, with the user's own wallet, it creates requests, reads events and checks payments.
+- Payments from a wallet follow the per-payment limits, the equivalent of 1 to 1,000 dollars. Agent payments follow their policy's caps. See [fees, limits and gas](./guides/fees-and-gas.md).
 
 ## Where to go next
 
-- **[Quickstart](./quickstart.md):** send a payment and receive its webhook in about 15 minutes.
-- **[Core concepts](./concepts.md):** schedules, the executor, policies, requests, events and finality.
-- **[Use cases](./use-cases/index.md):** subscriptions, payroll, remittances, an allowance and an AI agent's budget, built end to end.
+- **[Quickstart](./quickstart.md):** send a payment and receive its webhook in about 10 minutes.
+- **[Core concepts](./concepts.md):** payments, policies, requests, invoices, events and finality.
+- **[Use cases](./use-cases/index.md):** complete products built on these pieces.
 - **[API reference](./reference/client.md):** every option, method and return value.
 - **[Build with AI](./build-with-ai.md):** these docs as a skill for Claude Code, Codex and Cursor, or as one text file for any chat.

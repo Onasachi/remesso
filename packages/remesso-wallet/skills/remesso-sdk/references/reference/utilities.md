@@ -30,7 +30,7 @@ Symbols match in any case, and common spellings resolve: `USAT` and `USD₮` to 
 
 ## Fees and limits
 
-The commission is taken from each scheduled payment and rounded up, exactly as the contract rounds it.
+`RemessoExecutorV5` takes its commission, 25 basis points, from each payment it carries, a wallet payment included, and rounds it up. These compute it exactly as the contract does. A policy payment carries no fee.
 
 ```ts
 import { FEE_BPS, feeOf, grossFor, netOf, runLimits, token, toUnits } from "remesso-sdk";
@@ -50,7 +50,7 @@ runLimits(token("wARS"));               // { min: 1,500 wARS, max: 1,500,000 wAR
 | `feeOf` | `(gross: bigint, bps: number) => bigint` | The commission on a gross amount, rounded up. |
 | `netOf` | `(gross: bigint, bps: number) => bigint` | What the recipient receives from a gross amount. |
 | `grossFor` | `(net: bigint, bps: number) => bigint` | The smallest gross amount that delivers at least `net`. |
-| `runLimits` | `(t: Token) => { min: bigint; max: bigint }` | The gross per-payment bounds the executor sends. Throws `refused` for a token not taken for new schedules. |
+| `runLimits` | `(t: Token) => { min: bigint; max: bigint }` | The gross per-payment bounds, before the fee, that the SDK holds a schedule or wallet payment to. Throws `refused` for a token not taken for new schedules. |
 
 ## Memos
 
@@ -64,6 +64,20 @@ memo32("invoice-42"); // 0x696e766f6963652d3432 followed by zeros: 32 bytes
 
 `invoiceReference(invoiceId)` is the memo that settles a signed invoice made without a request: the first 32 hex characters of its id. `invoices.pay` sets it for you; pass it as `memo` to pay such an invoice another way.
 
+## Invoices
+
+The typed data behind remesso-sdk's signed invoices, for checking or building one without the client:
+
+| Export | Description |
+|---|---|
+| `INVOICE_DOMAIN` | The EIP-712 domain: name `Remesso Invoice`, version `1`, chain `42220`, and `RemessoExecutorV5` as the verifying contract. |
+| `INVOICE_TYPES` | The `Invoice` type: `issuer`, `payer`, `recipient`, `token`, `amount`, `orderId`, `nonce`, `issuedAt`, `expiresAt` and `requestId`. |
+| `invoiceTypedData(invoice)` | An unsigned or signed invoice as typed data, ready for viem's `signTypedData`, `verifyTypedData` or `hashTypedData`. |
+| `invoiceReference(invoiceId)` | The memo that settles an invoice made without a request, above. |
+| `memoryInvoiceStore()` | The default `InvoiceStore`: which route each invoice is reserved for, in memory. Workers in several processes share one through `remesso-sdk/postgres`. |
+
+See [`invoices`](./client.md#invoices) on the client.
+
 ## Pay links
 
 ```ts
@@ -73,19 +87,17 @@ const link = payLink({
   to: process.env.RECIPIENT!,
   amount: "50",
   token: "USDT",
-  every: "month",
-  runs: 12,
   from: "Ada's studio",
 });
-// https://remesso.xyz/schedules/new?to=0x…&from=Ada%27s+studio&amount=50&token=USDT&every=month&runs=12
+// https://remesso.xyz/schedules/new?to=0x…&from=Ada%27s+studio&amount=50&token=USDT
 
-parsePayLink(link); // { to, from, amount: "50", token: "USDT", intervalSeconds: 2592000, runs: 12 }
+parsePayLink(link); // { to, from: "Ada's studio", amount: "50", token: "USDT" }
 ```
 
 | Export | Signature | Description |
 |---|---|---|
-| `payLink` | `(input: PayLinkInput, origin?: string) => string` | A link that opens the Remesso payment form filled in. The amount is what the recipient should receive. |
-| `parsePayLink` | `(urlOrQuery: string) => PayLink` | What a link says, keeping only what validates: a real address, a positive amount, a token taken for new schedules, a cadence the form offers, a request id. |
+| `payLink` | `(input: PayLinkInput, origin?: string) => string` | A link that opens Remesso's payment screen filled in. The amount is what the recipient should receive. The app opens it as one payment: it drops `every` and `runs`, and a link with `request` opens that request's page. |
+| `parsePayLink` | `(urlOrQuery: string) => PayLink` | What a link says, keeping only what validates: a real address, a positive amount, a token taken for new schedules, a cadence the form offered, a request id. `from` is cut to 40 characters and `note` to 120. |
 
 The client's own `payLink` method defaults `to` to the client's address.
 
@@ -140,7 +152,7 @@ Generated from what is live, never typed by hand.
 | `EXECUTOR` | The `RemessoExecutorV5` contract, which holds schedules. |
 | `ALLOWANCE` | The `RemessoAgentAllowance` contract, which holds agent policies. |
 | `REGISTRY` | The ERC-8004 identity registry. |
-| `CURRENT_EXECUTOR` | `0x…0001`: the trigger value that means Remesso's executor, whichever key it is at the time. |
+| `CURRENT_EXECUTOR` | `0x…0001`: the trigger value that means Remesso's executor, whichever key it is at the time. Remesso's executor sends no payments since 11 December 2026. |
 | `CADENCES` | `week`, `fortnight`, `month` (30 days) and `quarter` (90 days), in seconds. |
 
 The addresses are on [contracts and endpoints](./contracts.md).
@@ -176,4 +188,17 @@ See [builder codes](../guides/builder-codes.md).
 
 ## Types
 
-`Cadence`, `CreateScheduleInput`, `CreatedSchedule`, `Schedule`, `PayInput`, `PaymentResult`, `Policy`, `CreatePolicyInput`, `CreateRequestInput`, `RequestState`, `RequestStatus`, `RequestSummary`, `EventKind`, `EventQuery`, `PaymentEvent`, `WebhookHandlerOptions`, `WebhookMessage`, `WebhookType`, `FoundAgent`, `PayeeProfile`, `PayLink`, `PayLinkInput`, `PaymentRecord`, `PaymentStore`, `Token`, `Remesso`, `RemessoOptions` and `RemessoErrorCode`.
+From `remesso-sdk`:
+
+- the client: `Remesso`, `RemessoOptions`, `RemessoErrorCode`, `Token`;
+- remittances: `SendRemittanceInput`, `SendRemittance`, `RemittanceFunding`, `RemittanceResult`, `PolicyRemittanceResult`, `WalletRemittanceInput`, `WalletRemittanceResult`, `WalletRemittanceStage`, `Remittances`, `PreparedRemittance`;
+- quotes: `RemittanceQuote`, `QuoteRemittanceInput`, `QuoteOptions`, `QuoteIssue`, `QuoteGasStep`;
+- following a payment: `PaymentOperation`, `PaymentStage`, `PaymentStatus`, `LifecycleOptions`, `WaitPaymentOptions`, `RecoverPendingOptions`;
+- invoices: `SignedInvoice`, `UnsignedInvoice`, `InvoiceMessage`, `SignInvoiceInput`, `VerifiedInvoice`, `PayInvoiceOptions`, `VerifyInvoicePaymentInput`, `InvoicePaymentProof`, `InvoiceStore`, `InvoiceReservation`;
+- receipts: `VerifyPaymentInput`, `PaymentProof`, `Receipts`;
+- agent payments and policies: `PayInput`, `PaymentResult`, `Policy`, `CreatePolicyInput`, `AgentPayInput`, `AgentPaymentResult`, `FoundAgent`, `PayeeProfile`;
+- schedules: `Cadence`, `CreateScheduleInput`, `CreatedSchedule`, `Schedule`;
+- requests and events: `CreateRequestInput`, `RequestState`, `RequestStatus`, `RequestSummary`, `EventKind`, `EventQuery`, `PaymentEvent`;
+- webhooks: `WebhookHandlerOptions`, `WebhookMessage`, `WebhookType`;
+- links: `PayLink`, `PayLinkInput`;
+- storage and workers: `PaymentRecord`, `PaymentStore`, `RemittanceStore`, `RemittanceRecord`, `RemittanceStep`, `SignerCoordinator`, `SignerLease`.
