@@ -113,9 +113,21 @@ An invoice without a request is tied to its payment by the memo `invoiceReferenc
 
 ### `agents.pay(agentId, input)`
 
-Pays an agent registered in ERC-8004 through `remittances.send`, after checking its wallet in the registry and its payee profile. `funding` is required. With `requestId`, the request gives the amount and token, and the key defaults to `request:<id>`; without one, pass `amount`, `token` and `idempotencyKey`. `expectedWallet` makes it refuse any other wallet. `policyId` and `payer` apply to policy funding. Returns the payment and `counterparty: { agentId, wallet }`.
+Pays an agent registered in ERC-8004 through `remittances.send`, after checking its wallet in the registry and its payee profile. `funding` is required. With `requestId`, the request gives the amount and token, and the key defaults to `request:<id>`; without one, pass `amount`, `token` and `idempotencyKey`. `expectedWallet` makes it refuse any other wallet. `policyId` and `payer` apply to policy funding. With `from`, your own agent ID, it refuses unless that ID's registered wallet is the signing key, or (policy funding, with `policyId`) the policy's owner. Returns the payment, `counterparty: { agentId, wallet }` and, with `from`, `sender: { agentId, wallet }`.
 
-It refuses a profile it can't read, a token not on Celo, a missing required reference, a request addressed to someone else, and a wallet that changes before it sends. It never sends a payment anywhere a profile names.
+It refuses a profile it can't read, a token not on Celo, a missing required reference, a request addressed to someone else, and a wallet that changes before it sends. It never sends a payment anywhere a profile names. See [agent IDs](../guides/agent-ids.md).
+
+### `agents.register(input)`
+
+Gets an agent ID: mints a new ERC-8004 ID to the signing wallet, which the registry sets as the ID's wallet. `input` is `name` (1–100 characters), optional `description`, `image` (https), `accepts` (tokens, default USDT and USDC) and `referenceRequired`. Returns `{ agentId, wallet, owner, hash, agentURI }`. Each call mints a new ID. See [agent IDs](../guides/agent-ids.md#get-an-agent-id).
+
+### `agents.update(agentId, input)`
+
+Rewrites the ID's registration file with the same `input` as `register`. Only the ID's owner can; its wallet doesn't change. Returns `{ hash, agentURI }`.
+
+### `agents.verifyPayment(input)`
+
+`receipts.verify` by agent ID: `to` (and optionally `from`) are agent IDs, read from the registry at the payment's block. The paying ID's wallet must be the payer or the paying policy's agent key; pass `payer` when the money came from another wallet. Returns the proof with `toAgent` and `fromAgent`.
 
 ### `receipts.verify(input)`
 

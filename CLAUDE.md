@@ -124,6 +124,9 @@ deno run --allow-all --config packages/remesso-sdk/deno.json --unstable-sloppy-i
 # SDK + actual request/event handlers + webhook worker, against an idle local
 # Supabase and the same fork. Fresh rows only; restores existing cursors.
 deno run --allow-all --config packages/remesso-sdk/deno.json --unstable-sloppy-imports scripts/fork-sdk-agent-to-agent.ts
+# agent ids: register two on the real ERC-8004 registry, pay id to id (wallet and
+# policy), prove it with agents.verifyPayment. Same fork on :8546; 16 checks.
+deno run --allow-all --config packages/remesso-sdk/deno.json --unstable-sloppy-imports scripts/fork-agent-ids.ts
 # buyer/seller developer example; `pay` previews, --send signs on mainnet (ask first)
 deno check --config examples/sdk.deno.json --unstable-sloppy-imports examples/agent-to-agent.ts
 # the whole loop on mainnet with the test wallet: a dry run unless --send (ask first).

@@ -23,6 +23,7 @@ const sidebars: SidebarsConfig = {
         "guides/payment-events",
         "guides/webhooks",
         "guides/builder-codes",
+        "guides/agent-ids",
         "guides/find-agents",
         "guides/fees-and-gas",
       ],
