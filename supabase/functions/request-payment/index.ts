@@ -48,6 +48,7 @@ import {
   declineTypedData,
   MAX_DECLINE_TTL_SECS,
 } from "../_shared/request-decline.ts";
+import { LINK_ORIGIN } from "../_shared/links.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -61,7 +62,7 @@ const db = createClient(
 );
 
 /// Where the link points. The app, not this function.
-const WEB = (Deno.env.get("WEB_ORIGIN") ?? "https://remesso.crackedstudios.xyz").replace(/\/+$/, "");
+const WEB = LINK_ORIGIN;
 
 /// Cadences the form can actually display. A request for a rhythm the picker
 /// does not offer would arrive as a form the sender cannot read or change.

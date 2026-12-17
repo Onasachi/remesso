@@ -16,11 +16,12 @@
 /// market", never with a number from somewhere else.
 import { quoteExactIn } from "./celo.ts";
 import { CELO } from "./config.ts";
+import { LINK_ORIGIN } from "./links.ts";
 
 export const FEED = "https://api.textilecredit.com/tickers";
 /// The web app's origin, for the schedule links this file builds. Read from
-/// WEB_ORIGIN like agent and request-payment, so a domain move is one secret.
-const APP = (Deno.env.get("WEB_ORIGIN") ?? "https://remesso.crackedstudios.xyz").replace(/\/+$/, "");
+/// LINK_ORIGIN (`_shared/links.ts`), like agent and request-payment.
+const APP = LINK_ORIGIN;
 
 /// Above this, two sources quoting the same pair are reported as disagreeing.
 const DISAGREE_BPS = 100;
