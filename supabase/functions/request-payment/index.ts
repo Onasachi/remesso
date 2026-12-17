@@ -48,6 +48,7 @@ import {
   declineTypedData,
   MAX_DECLINE_TTL_SECS,
 } from "../_shared/request-decline.ts";
+import { LINK_ORIGIN } from "../_shared/links.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -61,7 +62,7 @@ const db = createClient(
 );
 
 /// Where the link points. The app, not this function.
-const WEB = (Deno.env.get("WEB_ORIGIN") ?? "https://remesso.crackedstudios.xyz").replace(/\/+$/, "");
+const WEB = LINK_ORIGIN;
 
 /// Cadences the form can actually display. A request for a rhythm the picker
 /// does not offer would arrive as a form the sender cannot read or change.
@@ -147,7 +148,7 @@ Deno.serve(async (req) => {
         method: "POST",
         input: { action: "answer", id: "the request id", schedule: "the on-chain schedule id", contract: `optional, default ${V5.address}` },
         returns: {
-          payment: "sending (due now: the executor was woken and pays within seconds) | scheduled (due later) | not_runnable (with reason)",
+          payment: "sending (due now; the payer runs it with runNow, as remesso-sdk does) | scheduled (due later) | not_runnable (with reason)",
         },
       },
       invoice: {

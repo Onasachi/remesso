@@ -5,7 +5,7 @@
 //   PAYER_KEY=0x… node pay.mjs --service naira-rate                # pays in USA₮
 //   PAYER_KEY=0x… node pay.mjs --service latam-rate --body '{"usd":250}'
 //   PAYER_KEY=0x… node pay.mjs --service latam-route --body '{"country":"AR","amount":20000}'
-//   PAYER_KEY=0x… node pay.mjs --service trigger-run --body '{"scheduleId":3}'
+//   (trigger-run was retired on 2026-12-11 and answers 410.)
 //   PAYER_KEY=0x… node pay.mjs --service naira-rate --asset USDC   # opt out of USA₮
 //   PAYER_KEY=0x… node pay.mjs --service latam-rate --asset wARS   # pay in pesos
 //

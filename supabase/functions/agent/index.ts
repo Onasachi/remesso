@@ -4,8 +4,11 @@
 /// caller needs before it does anything: who this agent is, what it will do,
 /// what that costs, and — the part most capability docs leave out — what it
 /// will refuse. The refusals are the interesting half, because they are the
-/// reason a sender is willing to leave a mandate lying around for an agent to
-/// draw on.
+/// reason a person is willing to let an agent pay within limits they set.
+///
+/// Since 2026-12-11 Remesso sends no payments itself: every payment is sent
+/// by its payer, once, when they choose. This document says so, because an
+/// agent believes it.
 ///
 /// Public and unauthenticated (`verify_jwt = false`): a capability document
 /// nobody can fetch without credentials is not discovery. It contains no
@@ -16,7 +19,7 @@ import { ATTRIBUTION_CODE, OUR_CODES } from "../_shared/attribution.ts";
 import { MAX_INTEGRATOR_CODES } from "../_shared/erc8021.ts";
 import { priceList, X402 } from "../_shared/x402.ts";
 import { allowedDirectTokens, CURRENT_EXECUTOR, executorAccount, executorV4 } from "../_shared/celo.ts";
-import { CNGN_RAILS_ENABLED } from "../_shared/rails.ts";
+import { LINK_ORIGIN } from "../_shared/links.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -28,7 +31,7 @@ const BASE = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
 
 /// The app a payer actually opens. Separate from BASE: the functions host
 /// serves the API, the web origin serves the form a link has to land in.
-const WEB = (Deno.env.get("WEB_ORIGIN") ?? "https://remesso.crackedstudios.xyz").replace(/\/+$/, "");
+const WEB = LINK_ORIGIN;
 
 /// The address a payer grants. Undefined rather than a throw if the key is
 /// missing: a capability document that 500s teaches a caller nothing.
@@ -74,9 +77,11 @@ Deno.serve(async (req) => {
   return json({
     name: "Remesso",
     description:
-      "Recurring stablecoin payments on Celo, bound by a mandate the payer signs " +
-      "on-chain. Another agent can bring a payment forward; nothing can redirect, " +
-      "resize or extend one.",
+      "Agentic payment infrastructure on Celo: apps and AI agents ask to be paid " +
+      "(requests and invoices), pay once from a wallet or within limits a person " +
+      "sets on-chain, and prove every payment from the chain (events, webhooks, " +
+      "receipts). Every payment is sent by its payer; Remesso makes no automated " +
+      "or recurring payments.",
 
     // Identity, so a caller can check who they are dealing with rather than
     // trusting this document. The agent id is soulbound to a human who proved
@@ -103,25 +108,26 @@ Deno.serve(async (req) => {
       network: "celo",
       chainId: CELO.chainId,
       executor: executorV4 || CELO.executor,
-      /// The value a payer passes as `trigger` if they want Remesso able to
-      /// collect on their behalf — which is what makes `trigger-run` usable
-      /// for their schedule at all. On V5 it is the CURRENT_EXECUTOR
-      /// sentinel, address(1): it means "whoever is the executor now", so a
-      /// key rotation moves the grant and a retired key keeps nothing. The
-      /// executor's own address is refused as a trigger.
+      /// V5's CURRENT_EXECUTOR sentinel, address(1), kept because the SDK's
+      /// deployment manifest is built from it. Since 2026-12-11 the executor
+      /// sends no payments, so granting it as a trigger does nothing useful:
+      /// a payer runs their own payment with runNow, trigger = themselves.
       trigger: CURRENT_EXECUTOR,
-      /// The key that actually sends those runs. Informational: grant the
-      /// sentinel above, never this.
+      /// The executor key. Informational: it sends no payments.
       // Derived from the signing key, not configured: an address is public
       // and a second copy of it is a second thing to keep in step.
       triggeredBy: triggerAddress(),
       attributionCode: ATTRIBUTION_CODE,
+      /// How a payment is sent from a wallet: a one-payment V5 schedule the
+      /// payer creates and runs in the same moment. remesso-sdk's
+      /// remittances.send({ funding: "wallet" }) does exactly this.
+      payOnce: "approve (if short), createSchedule (maxRuns 1, trigger = the payer, one early send), then runNow(id, 0), all signed by the payer",
+      automatedPayments: false,
     },
 
-    /// What the executor runs per payment, the gross amount before the
-    /// commission. A schedule outside these is valid on-chain and never runs:
-    /// the cron, a paid trigger and the sync all refuse it, so a payer should
-    /// see the bounds before signing. Base units travel as strings.
+    /// What one payment may be, the gross amount before the commission. The
+    /// app, the SDK and request-payment hold a payment to these bounds before
+    /// anyone signs. Base units travel as strings.
     limits: {
       perRun: {
         minUsd: LIMITS.minRunAmountUsd,
@@ -141,7 +147,7 @@ Deno.serve(async (req) => {
     /// How to be paid, stated plainly because it is the half agents keep
     /// getting wrong. Receiving takes an address and nothing else — no gas,
     /// no balance, no account, no software, not even a call to us. The payer
-    /// and the executor carry every cost, which is what makes an address a
+    /// carries every cost, which is what makes an address a
     /// complete answer.
     receiving: {
       needs: ["an address on Celo"],
@@ -157,8 +163,8 @@ Deno.serve(async (req) => {
         },
         {
           how: "send a link",
-          what: `${WEB}/schedules/new?to=0xYourAddress&amount=5&every=week`,
-          detail: "opens their form already filled in; they review and sign",
+          what: `${WEB}/pay?to=0xYourAddress&amount=5&token=USDT`,
+          detail: "opens the pay screen already filled in; they review and pay once",
         },
         {
           how: "tell them the address",
@@ -168,11 +174,12 @@ Deno.serve(async (req) => {
       ],
       /// The part no endpoint can do for you.
       thePayerDecides:
-        "every route above ends with the payer signing createSchedule in their " +
-        "own wallet. Nothing here obliges anyone to pay you.",
+        "every route above ends with the payer paying from their own wallet, or " +
+        "their agent paying within a policy they signed. Nothing here obliges " +
+        "anyone to pay you, and nothing here pays on anyone's behalf.",
       verify:
-        "read getSchedule(id) on the executor — the recipient, amount and cadence " +
-        "are fixed there, and nobody can change them, including us",
+        "a payment is its transaction: a RunExecuted on the executor or a payment on " +
+        "RemessoAgentAllowance, to you. payment-events lists both, read from the chain",
       /// Knowing you were paid. Accepted is not paid: only a payment with a
       /// transaction is, and that is what to check before releasing anything.
       knowWhenYouArePaid: [
@@ -184,7 +191,7 @@ Deno.serve(async (req) => {
         {
           how: "read your payment events",
           what: `GET ${BASE}/functions/v1/payment-events?address=0xYou&role=to`,
-          detail: "every run and policy payment to you, read from the chain; pass `next` back as `after`",
+          detail: "every wallet and policy payment to you, read from the chain; pass `next` back as `after`",
         },
         {
           how: "get a webhook",
@@ -204,18 +211,17 @@ Deno.serve(async (req) => {
     /// developer starts from what is live.
     developers: {
       sdk: "npm install remesso-sdk viem",
-      docs: `${WEB}/developers`,
+      docs: "https://docs.remesso.xyz",
       source: "https://bitbucket.org/crackedstudios/remesso/src/main/packages/remesso-sdk/",
-      /// ERC-8021 builder codes. Tag the transaction that creates a schedule
-      /// with your own code, and every run of that schedule carries it after
-      /// ours, so Celo counts the schedule's volume for you too.
+      /// ERC-8021 builder codes. Tag the transactions your app sends with
+      /// your own code, so Celo counts their volume for you too.
       builderCodes: {
-        how: "Schema 0 on your createSchedule transaction, as toDataSuffix or withAttribution from " +
+        how: "Schema 0 on your transactions, as toDataSuffix or withAttribution from " +
           "@celo/attribution-tags write it, or createRemesso({ builderCodes }) in remesso-sdk",
         perRun: MAX_INTEGRATOR_CODES,
         ours: OUR_CODES,
         check: "your schedule's schedule_created event in payment-events lists details.builderCodes",
-        docs: `${WEB}/developers#builder-codes`,
+        docs: "https://docs.remesso.xyz/docs/guides/builder-codes",
       },
     },
 
@@ -267,8 +273,8 @@ Deno.serve(async (req) => {
         description:
           "How to deliver an amount of pesos, reais or soles on Celo: the token, the " +
           "dollars it takes at your size and from which venue (with price impact), " +
-          "Ripio's public buy and cash-out links and a prefilled Remesso schedule " +
-          "link. Moves nothing and signs nothing. Argentina and Brazil are priced " +
+          "Ripio's public buy and cash-out links and a prefilled Remesso pay " +
+          "link for one payment. Moves nothing and signs nothing. Argentina and Brazil are priced " +
           "on-chain; Colombia, Mexico, Chile and Peru get the Ripio route only.",
         endpoint: `${BASE}/functions/v1/latam-route`,
         method: "POST",
@@ -277,7 +283,7 @@ Deno.serve(async (req) => {
           amount: "number, in local currency unless currency is USD",
           currency: "optional LOCAL (default) | USD",
           recipient: "optional 0x address to prefill",
-          every: "optional week | fortnight | month (default month)",
+          every: "ignored: Remesso makes one payment at a time (still accepted, so older callers keep working)",
         },
         payment: paid(Deno.env.get("LATAM_ROUTE_PRICE_UNITS") ?? "2000"),
         refusals: [
@@ -295,25 +301,25 @@ Deno.serve(async (req) => {
       {
         name: "request-payment",
         description:
-          "Ask a Remesso sender to pay you on a schedule. Free. Advisory only: " +
-          "it prefills their form and returns a link — it cannot create a " +
-          "schedule, approve an allowance or move a token. Only the payer can, " +
-          "and only by signing in their own wallet.",
+          "Ask to be paid once: a request, or an invoice with a number, items and a " +
+          "due date. Free. Returns a link anyone can pay from and, with a payer, " +
+          "puts it in their inbox. Advisory only: it cannot approve an allowance or " +
+          "move a token. Only the payer can, from their own wallet.",
         endpoint: `${BASE}/functions/v1/request-payment`,
         method: "POST",
         input: {
-          payer: "the wallet address you are asking",
           to: "the address you want paid",
+          payer: "optional: the wallet you are asking. Without one, whoever opens the link can pay",
           amount: "optional, e.g. \"5\"",
           token: `optional: ${symbols.join(", ")}`,
-          every: "optional: week | fortnight | month | quarter",
-          runs: "optional: how many payments",
           from: "optional: who is asking",
           note: "optional: why",
+          kind: "optional: request | invoice",
         },
         payment: { protocol: "none" },
         refusals: [
-          "400 if either address is not a wallet address",
+          "400 if an address is not a wallet address",
+          "400 for every or runs other than one payment: requests are one payment",
           "429 once a payer has 10 requests waiting — an inbox anyone can fill is an inbox nobody reads",
         ],
         /// The same endpoint answers for a request after it is made. GET it
@@ -321,16 +327,18 @@ Deno.serve(async (req) => {
         actions: {
           list: "the live requests addressed to a wallet, each with the reference a policy payment carries in its memo",
           status: "where a request stands, and its payments",
-          answer: "report the V5 schedule that answers a request; it binds only if it is the payer's, to you, and newer than the request",
-          decline: "the payer, or an agent with a live policy from them, turns a request down by EIP-712 signature",
+          answer: "report the payment that answers a request; it binds only if it is the payer's, to you, and newer than the request",
+          decline: "the named payer, or an agent with a live policy from them, turns a request down by EIP-712 signature",
+          invoice: "register a signed remesso-sdk invoice, so its payment carries the invoice id in events and webhooks",
+          notify: "report a payment you just sent, so it is recorded within seconds",
         },
         amounts: "a requested amount is what you receive; the payer's form adds the commission on top",
       },
       {
         name: "payment-events",
         description:
-          "Every payment Remesso's contracts made, read from the chain: schedule runs, early sends and agents' " +
-          "policy payments, by address. Free. Each says whether it is final (at or below the RPC's finalized " +
+          "Every payment through Remesso's contracts, read from the chain: wallet payments (and older schedule " +
+          "runs) and agents' policy payments, by address. Free. Each says whether it is final (at or below the RPC's finalized " +
           "block), and a reorg marks it removed rather than dropping it, so a reader passing back `next` misses nothing.",
         endpoint: `${BASE}/functions/v1/payment-events`,
         method: "GET",
@@ -358,59 +366,34 @@ Deno.serve(async (req) => {
       {
         name: "trigger-run",
         description:
-          "Bring one payment of an existing schedule forward. The caller buys " +
-          "timing and nothing else. Stablecoin payouts only: naira schedules " +
-          "are refused before a price is quoted.",
+          "Retired on 2026-12-11: answers 410. Remesso makes no automated payments, so " +
+          "there is no scheduled payment to bring forward. A payer sends each payment " +
+          "themselves.",
         endpoint: `${BASE}/functions/v1/trigger-run`,
         method: "POST",
-        input: { schedule: "on-chain schedule id, as a decimal string" },
-        payment: X402.isConfigured
-          ? {
-            protocol: "x402",
-            // v2 on the wire (PAYMENT-REQUIRED header); v1 still accepted.
-            version: 2,
-            network: "celo",
-            // One dollar price, and that price in each accepted asset. The
-            // address is the identity — USAT's 18dp fee adapter reports the
-            // same symbol, and paying against it is a 10^12 error.
-            ...priceList(X402.priceUnits),
-            facilitator: X402.base,
-            /// Unpaid calls answer 402 with the exact requirements, so a
-            /// caller never has to take this document's word for the price.
-            discover: "POST without a payment header: the price list is in the PAYMENT-REQUIRED header (v2) and the 402 body (v1)",
-          }
-          : { protocol: "none", note: "paid triggering is not configured" },
-        refusals: [
-          "403 if the schedule's payer did not grant this executor the right to collect",
-          "403 once the granted collections are used up",
-          "403 within 60 seconds of the previous collection",
-          ...(CNGN_RAILS_ENABLED ? [] : [
-            "403 for any schedule paying out in cNGN — naira payouts are switched off",
-          ]),
-          "403 if the amount is outside the backend's per-payment limits",
-          "409 if the payment would revert — checked by simulation before the caller is charged",
-          "402 if the caller's payment cannot be settled — settlement happens before the run",
-        ],
+        retired: "2026-12-11",
+        payment: { protocol: "none" },
       },
     ],
 
-    /// What a payer's mandate can never be made to do, whoever is asking.
+    /// What holds whoever is asking.
     guarantees: [
-      "The recipient is fixed when the payer signs and cannot be changed by anyone.",
-      "The amount per payment is fixed at the same moment.",
-      "A collection consumes one scheduled payment; it never adds one.",
-      "Collections stop at the count the payer granted, and at their end date.",
-      "The payer can withdraw the grant at any time, without our cooperation.",
-      "Revoking the token allowance stops everything, also without our cooperation.",
+      "Remesso sends no payment on anyone's behalf: every payment is signed by its payer, or by their agent within a policy they signed.",
+      "The recipient and amount are fixed when the payer signs and cannot be changed by anyone.",
+      "An agent's policy caps each payment and each day, can limit recipients, and expires; the contract enforces it, not us.",
+      "The person who set a policy can revoke it at any time, without our cooperation.",
+      "A request or invoice cannot move money: only the payer can.",
+      "A payment retried with the same idempotency key pays once.",
     ],
 
     verification: {
       contract: `https://celoscan.io/address/${executorV4 || CELO.executor}`,
+      agentAllowance: "https://celoscan.io/address/0xA6351fAeEb097698289586C4D6188530300DB209",
       source: "https://bitbucket.org/crackedstudios/remesso",
       /// Anyone can read the mandate themselves instead of believing this.
       reads: {
-        triggerability: "triggerability(uint256 id, address caller) view",
         schedule: "getSchedule(uint256 id) view",
+        policy: "policy(uint256 id) view and remainingToday(uint256 id) view, on RemessoAgentAllowance",
       },
     },
 
