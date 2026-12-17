@@ -17,6 +17,7 @@ import { MAX_INTEGRATOR_CODES } from "../_shared/erc8021.ts";
 import { priceList, X402 } from "../_shared/x402.ts";
 import { allowedDirectTokens, CURRENT_EXECUTOR, executorAccount, executorV4 } from "../_shared/celo.ts";
 import { CNGN_RAILS_ENABLED } from "../_shared/rails.ts";
+import { LINK_ORIGIN } from "../_shared/links.ts";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -28,7 +29,7 @@ const BASE = (Deno.env.get("SUPABASE_URL") ?? "").replace(/\/+$/, "");
 
 /// The app a payer actually opens. Separate from BASE: the functions host
 /// serves the API, the web origin serves the form a link has to land in.
-const WEB = (Deno.env.get("WEB_ORIGIN") ?? "https://remesso.crackedstudios.xyz").replace(/\/+$/, "");
+const WEB = LINK_ORIGIN;
 
 /// The address a payer grants. Undefined rather than a throw if the key is
 /// missing: a capability document that 500s teaches a caller nothing.
