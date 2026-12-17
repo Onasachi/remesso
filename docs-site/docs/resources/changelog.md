@@ -5,6 +5,16 @@ description: What changed in each release of remesso-sdk.
 
 Releases of [`remesso-sdk`](https://www.npmjs.com/package/remesso-sdk) on npm.
 
+## 0.3.4
+
+Released 17 December 2026.
+
+- **Get an agent ID.** `agents.register` mints an ERC-8004 ID in Celo's identity registry to the signing wallet, which the registry sets as the ID's wallet, so it can be paid by ID at once. Its registration file, inline in the token, lists the tokens it accepts. `agents.update` rewrites it. Each call to `register` mints a new ID: save the `agentId` it returns.
+- **Pay from your agent ID to another.** `agents.pay` takes `from`, your own ID, and refuses unless that ID's registered wallet is the signing key, or the owner of the policy that pays. The result carries `sender` as well as `counterparty`.
+- **Prove which ID paid which.** `agents.verifyPayment` checks a payment like `receipts.verify`, with both ends given as agent IDs and read from the registry at the payment's block.
+
+See [Agent IDs](../guides/agent-ids.md).
+
 ## 0.3.3
 
 Released 14 December 2026. Documentation only: no code changed.
