@@ -185,7 +185,7 @@
     },
     {
       "name": "latam-route",
-      "description": "How to deliver an amount of pesos, reais or soles on Celo: the token, the dollars it takes at your size and from which venue (with price impact), Ripio's public buy and cash-out links and a prefilled Remesso schedule link. Moves nothing and signs nothing. Argentina and Brazil are priced on-chain; Colombia, Mexico, Chile and Peru get the Ripio route only.",
+      "description": "How to deliver an amount of pesos, reais or soles on Celo: the token, the dollars it takes at your size and from which venue (with price impact), Ripio's public buy and cash-out links and a prefilled Remesso pay link for one payment. Moves nothing and signs nothing. Argentina and Brazil are priced on-chain; Colombia, Mexico, Chile and Peru get the Ripio route only.",
       "endpoint": "https://engaboljiqudghvzmebq.supabase.co/functions/v1/latam-route",
       "method": "POST",
       "input": {
@@ -193,7 +193,7 @@
         "amount": "number, in local currency unless currency is USD",
         "currency": "optional LOCAL (default) | USD",
         "recipient": "optional 0x address to prefill",
-        "every": "optional week | fortnight | month (default month)"
+        "every": "ignored: Remesso makes one payment at a time (still accepted, so older callers keep working)"
       },
       "price": {
         "amount": "2000",
@@ -209,31 +209,6 @@
           "0x337E7456B420bD3481e7FA61fA9850343d610d34": "36000000000000000",
           "0x61D450a098b6a7f69fC4b98CE68198fe59768651": "1900000000000000000",
           "0x4F34c8b3b5FB6D98Da888F0feA543d4d9C9F2eBE": "6000000000000000"
-        }
-      }
-    },
-    {
-      "name": "trigger-run",
-      "description": "Bring one payment of an existing schedule forward. The caller buys timing and nothing else. Stablecoin payouts only: naira schedules are refused before a price is quoted.",
-      "endpoint": "https://engaboljiqudghvzmebq.supabase.co/functions/v1/trigger-run",
-      "method": "POST",
-      "input": {
-        "schedule": "on-chain schedule id, as a decimal string"
-      },
-      "price": {
-        "amount": "10000",
-        "decimals": 6,
-        "usd": 0.01,
-        "assets": {
-          "0xcebA9300f2b948710d2653dD7B07f33A8B32118C": "10000",
-          "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e": "10000",
-          "0xD2ab3C9A02DBBAB236BfEC45D1d755DF4267F771": "10000",
-          "0x0DC4F92879B7670e5f4e4e6e3c801D229129D90D": "15000000000000000000",
-          "0xD76f5Faf6888e24D9F04Bf92a0c8B921FE4390e0": "50000000000000000",
-          "0x8a1D45e102e886510e891d2Ec656a708991e2D76": "31000000000000000000",
-          "0x337E7456B420bD3481e7FA61fA9850343d610d34": "180000000000000000",
-          "0x61D450a098b6a7f69fC4b98CE68198fe59768651": "9500000000000000000",
-          "0x4F34c8b3b5FB6D98Da888F0feA543d4d9C9F2eBE": "30000000000000000"
         }
       }
     }

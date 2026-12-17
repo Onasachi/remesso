@@ -1,6 +1,6 @@
 ---
 name: remesso-x402
-description: Pay Remesso's paid HTTP services on Celo mainnet over x402 v2 — in USA₮ by default (USDC, USD₮ and Ripio's wARS, wBRL, wCOP, wMXN, wCLP and wPEN also accepted), with no CELO needed. Use when an agent wants live NGN rates (naira-rate, 0.001), live peso and real rates on Celo (latam-rate, 0.001), a ready route to deliver pesos, reais or soles with Ripio links (latam-route, 0.002), or to bring a scheduled stablecoin payment forward (trigger-run, 0.01), or needs a working, tested example of paying an x402 endpoint on Celo with the official @x402/fetch client, including choosing USA₮ or a local currency and capping the price.
+description: Pay Remesso's paid HTTP services on Celo mainnet over x402 v2 — in USA₮ by default (USDC, USD₮ and Ripio's wARS, wBRL, wCOP, wMXN, wCLP and wPEN also accepted), with no CELO needed. Use when an agent wants live NGN rates (naira-rate, 0.001), live peso and real rates on Celo (latam-rate, 0.001), a ready route to deliver pesos, reais or soles with Ripio links (latam-route, 0.002), or needs a working, tested example of paying an x402 endpoint on Celo with the official @x402/fetch client, including choosing USA₮ or a local currency and capping the price.
 license: MIT
 ---
 
@@ -22,7 +22,6 @@ EIP-712 domains, prices, the payee — generated from the live 402. **The live
 | `naira-rate` | `POST https://engaboljiqudghvzmebq.supabase.co/functions/v1/rate-service` | 0.001 | `{}` |
 | `latam-rate` | `POST https://engaboljiqudghvzmebq.supabase.co/functions/v1/latam-rate` | 0.001 | `{"usd": 250}` (optional) |
 | `latam-route` | `POST https://engaboljiqudghvzmebq.supabase.co/functions/v1/latam-route` | 0.002 | `{"country":"AR","amount":20000}` |
-| `trigger-run` | `POST https://engaboljiqudghvzmebq.supabase.co/functions/v1/trigger-run` | 0.01 | `{"scheduleId": <id>}` |
 
 - **naira-rate** returns live USDT/NGN and USDC/NGN (bid, ask, last; mid and
   spread when both sides are quoted) from on-chain RFQ makers. `503` if the
@@ -35,16 +34,14 @@ EIP-712 domains, prices, the payee — generated from the live 402. **The live
   elsewhere.
 - **latam-route** answers "how do I get N pesos, reais or soles to someone": the
   token, the dollars it takes at that size and from which venue, Ripio's public
-  buy and cash-out links and a prefilled Remesso schedule link. Input
-  `country` (AR | BR | CO | MX | CL | PE), `amount` (local currency, or USD with
-  `"currency":"USD"`), optional `recipient` and `every`. It moves nothing.
+  buy and cash-out links and a prefilled Remesso pay link for one payment.
+  Input `country` (AR | BR | CO | MX | CL | PE), `amount` (local currency, or
+  USD with `"currency":"USD"`) and optional `recipient`. It moves nothing.
   Ripio is linked, not partnered: the person does Ripio's own checks there.
 - Bad input to either is a `400` before any price is quoted, and a source
   outage is a `503` — not charged.
-- **trigger-run** brings ONE payment of an existing Remesso schedule forward.
-  It only works for a schedule whose payer allowed early sends, and it answers
-  `403` *before quoting a price* otherwise — so you never pay to learn a call
-  would fail. A reverted run returns `409` and charges nothing.
+- **trigger-run** was retired on 2026-12-11 and answers `410`: Remesso makes
+  no automated payments, so there is nothing to bring forward.
 
 ## Payment terms
 
@@ -102,7 +99,7 @@ and the response body. It pays in **USA₮ unless told otherwise**, and stops
 before signing if the wallet holds none. Options: `--asset` `USAT` (default),
 `USDT`, `USDC`, `wARS`, `wBRL`, `wCOP`, `wMXN`, `wCLP` or `wPEN`;
 `--max 0.05` (in dollars whatever you pay with: any quote above it is refused
-before signing); `--body '{"scheduleId":3}'`.
+before signing); `--body '{"country":"AR","amount":50000}'`.
 
 Verified on mainnet 2026-10-11 with exactly this script: 200, both NGN pairs
 returned, 0.001 USA₮ settled by Celo's facilitator in
