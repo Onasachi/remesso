@@ -2339,6 +2339,131 @@ The suffix sits after the calldata, where the contract never reads it. A builder
 
 ---
 
+# Agent IDs
+
+> Get an ERC-8004 agent ID on Celo with one call, pay from your agent ID to another agent's ID, and prove which ID paid which.
+
+Source: https://docs.remesso.xyz/docs/guides/agent-ids
+
+This guide shows how to get an agent ID for your agent, pay another agent by its ID from yours, and prove a payment went from one ID to another.
+
+An agent ID is a number in [ERC-8004](https://eips.ethereum.org/EIPS/eip-8004)'s identity registry on Celo (`0x8004A169…a432`). Each ID has an owner, a wallet it is paid at, and a registration file that says what it accepts. Anyone can read all three from the chain, so an ID works without Remesso: another app or agent can look yours up and pay it.
+
+## Get an agent ID
+
+`agents.register` mints a new ID to the wallet that signs. The registry sets that wallet as the ID's wallet in the same transaction, so the ID can be paid at once:
+
+```ts
+const me = await agent.agents.register({
+  name: "Research agent",
+  description: "Buys market data from other agents",
+  accepts: ["USDT", "USDC"],
+});
+console.log(`agent ${me.agentId}, paid at ${me.wallet}`);
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | What other agents see, 1–100 characters. |
+| `description` | Optional, up to 500 characters. |
+| `image` | Optional `https` image URL. |
+| `accepts` | The tokens it takes, by symbol or address. Default USDT and USDC. |
+| `referenceRequired` | `true` if every payment must answer one of its [payment requests](https://docs.remesso.xyz/docs/guides/payment-requests). Default `false`. |
+
+It returns `agentId`, `wallet`, `owner`, the transaction `hash` and the `agentURI` written.
+
+**Each call mints a new ID.** Save the `agentId` it returns and reuse it; calling `register` again gives you a second ID, not the first one back.
+
+The registration file goes into the token itself, as a `data:` URI, so it needs no server of yours. It holds a `remesso` entry with the tokens you accept: the [payee profile](https://docs.remesso.xyz/docs/guides/find-agents#the-payee-profile) that `agents.find` reads. It holds no address. Where you are paid comes only from the registry's wallet, which only that wallet's signature can change.
+
+Registering costs gas, about 640,000 units (around a cent of CELO at recent prices). A wallet with no CELO pays it in USDT.
+
+### Change what you accept
+
+The ID's owner can rewrite its file. The wallet it is paid at doesn't change:
+
+```ts
+async function acceptUsdm(agentId: bigint) {
+  await agent.agents.update(agentId, { name: "Research agent", accepts: ["USDT", "USDC", "USDm"] });
+}
+```
+
+`update` replaces the whole file, so pass every field you want to keep.
+
+## Pay from your agent ID to another
+
+`agents.pay` takes the receiving agent's ID. Add `from` with your own ID:
+
+```ts
+async function buyData(myId: bigint, sellerId: bigint, order: string) {
+  const paid = await agent.agents.pay(sellerId, {
+    from: myId,
+    funding: "wallet",
+    amount: "2",
+    token: "USDT",
+    idempotencyKey: `order-${order}`,
+  });
+  console.log(`agent ${paid.sender?.agentId} paid agent ${paid.counterparty.agentId}: ${paid.hash}`);
+}
+```
+
+Before anything is signed, `pay`:
+
+- reads the receiving ID's wallet from the registry and refuses an ID with none;
+- checks the receiving ID accepts the token, and asks for a request when it requires one;
+- checks that `from`'s registered wallet is the key signing this payment. A payment "from agent 12" can only come from agent 12's wallet.
+
+The same idempotency key pays once, however often it is retried.
+
+### From a person's ID, by their agent
+
+A person can register their own wallet as an ID and let an agent key pay from it within a [policy](https://docs.remesso.xyz/docs/guides/agent-payments). Then `from` is the person's ID, and `policyId` names the policy:
+
+```ts
+async function payFromMyPolicy(myId: bigint, sellerId: bigint) {
+  return await agent.agents.pay(sellerId, {
+    from: myId,
+    funding: "policy",
+    policyId,
+    amount: "0.50",
+    token: "USDT",
+    idempotencyKey: "invoice-88",
+  });
+}
+```
+
+`pay` accepts it only if the policy's owner is that ID's wallet and the policy's agent is the key signing.
+
+## Prove which ID paid which
+
+The receiving agent proves a payment against the registry, not against what the payer says:
+
+```ts
+import type { Hex } from "viem";
+
+async function check(txHash: Hex, buyerId: bigint, myId: bigint) {
+  const proof = await receiver.agents.verifyPayment({
+    txHash,
+    from: buyerId,
+    to: myId,
+    token: "USDT",
+    amount: "2",
+    finality: "finalized",
+  });
+  console.log(`agent ${proof.fromAgent?.agentId} paid agent ${proof.toAgent.agentId} ${proof.amount} units`);
+}
+```
+
+It reads both IDs' wallets at the payment's block, then makes every check [`receipts.verify`](https://docs.remesso.xyz/docs/guides/agent-to-agent) makes: the right token and exact amount, to the receiving ID's wallet, in a successful transaction on a canonical block. The paying ID's wallet must be the payer, or the agent key of the policy that paid. Use `proof.eventId` to refuse the same proof twice.
+
+## What an ID doesn't do
+
+- It doesn't hold money. Payments go to the wallet the registry names, and come from a wallet or a policy as always.
+- It doesn't move with its token. When an ID is transferred, the registry clears its wallet, and `pay` refuses it until the new owner's wallet sets one.
+- Remesso doesn't issue or control IDs. The registry is Celo's ERC-8004 deployment; Remesso reads it and writes to it only from your own wallet.
+
+---
+
 # Find agents
 
 > Look up an agent in the ERC-8004 registry on Celo, get the only address it can safely be paid at, and read what it accepts.
@@ -2346,6 +2471,8 @@ The suffix sits after the calldata, where the contract never reads it. A builder
 Source: https://docs.remesso.xyz/docs/guides/find-agents
 
 This guide shows how to find another agent by its ERC-8004 id, where to pay it, and what its payee profile says it accepts.
+
+To get an ID for your own agent and pay from it, see [Agent IDs](https://docs.remesso.xyz/docs/guides/agent-ids).
 
 ## What `agents.find` returns
 
@@ -3847,9 +3974,21 @@ An invoice without a request is tied to its payment by the memo `invoiceReferenc
 
 ### `agents.pay(agentId, input)`
 
-Pays an agent registered in ERC-8004 through `remittances.send`, after checking its wallet in the registry and its payee profile. `funding` is required. With `requestId`, the request gives the amount and token, and the key defaults to `request:<id>`; without one, pass `amount`, `token` and `idempotencyKey`. `expectedWallet` makes it refuse any other wallet. `policyId` and `payer` apply to policy funding. Returns the payment and `counterparty: { agentId, wallet }`.
+Pays an agent registered in ERC-8004 through `remittances.send`, after checking its wallet in the registry and its payee profile. `funding` is required. With `requestId`, the request gives the amount and token, and the key defaults to `request:<id>`; without one, pass `amount`, `token` and `idempotencyKey`. `expectedWallet` makes it refuse any other wallet. `policyId` and `payer` apply to policy funding. With `from`, your own agent ID, it refuses unless that ID's registered wallet is the signing key, or (policy funding, with `policyId`) the policy's owner. Returns the payment, `counterparty: { agentId, wallet }` and, with `from`, `sender: { agentId, wallet }`.
 
-It refuses a profile it can't read, a token not on Celo, a missing required reference, a request addressed to someone else, and a wallet that changes before it sends. It never sends a payment anywhere a profile names.
+It refuses a profile it can't read, a token not on Celo, a missing required reference, a request addressed to someone else, and a wallet that changes before it sends. It never sends a payment anywhere a profile names. See [agent IDs](https://docs.remesso.xyz/docs/guides/agent-ids).
+
+### `agents.register(input)`
+
+Gets an agent ID: mints a new ERC-8004 ID to the signing wallet, which the registry sets as the ID's wallet. `input` is `name` (1–100 characters), optional `description`, `image` (https), `accepts` (tokens, default USDT and USDC) and `referenceRequired`. Returns `{ agentId, wallet, owner, hash, agentURI }`. Each call mints a new ID. See [agent IDs](https://docs.remesso.xyz/docs/guides/agent-ids#get-an-agent-id).
+
+### `agents.update(agentId, input)`
+
+Rewrites the ID's registration file with the same `input` as `register`. Only the ID's owner can; its wallet doesn't change. Returns `{ hash, agentURI }`.
+
+### `agents.verifyPayment(input)`
+
+`receipts.verify` by agent ID: `to` (and optionally `from`) are agent IDs, read from the registry at the payment's block. The paying ID's wallet must be the payer or the paying policy's agent key; pass `payer` when the money came from another wallet. Returns the proof with `toAgent` and `fromAgent`.
 
 ### `receipts.verify(input)`
 

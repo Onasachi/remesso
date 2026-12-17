@@ -38,7 +38,8 @@ export {
   type WebhookType,
 } from "./webhooks.js";
 export type { FoundAgent } from "./agents.js";
-export type { AgentPayInput, AgentPaymentResult } from "./agents.js";
+export type { AgentPayInput, AgentPaymentProof, AgentPaymentResult, AgentVerifyInput, RegisterAgentInput, RegisteredAgent } from "./agents.js";
+export { registrationFile } from "./agents.js";
 export type { VerifyPaymentInput, PaymentProof, Receipts } from "./receipts.js";
 export type { SendRemittanceInput, SendRemittance, RemittanceFunding, RemittanceResult, PolicyRemittanceResult, Remittances, PreparedRemittance } from "./remittances.js";
 export type { WalletRemittanceInput, WalletRemittanceResult, WalletRemittanceStage } from "./wallet-remittances.js";
