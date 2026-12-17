@@ -6,6 +6,8 @@ Source: https://docs.remesso.xyz/docs/guides/find-agents
 
 This guide shows how to find another agent by its ERC-8004 id, where to pay it, and what its payee profile says it accepts.
 
+To get an ID for your own agent and pay from it, see [Agent IDs](./agent-ids.md).
+
 ## What `agents.find` returns
 
 [ERC-8004](https://eips.ethereum.org/EIPS/eip-8004) is a registry of agents on-chain: each has a numeric id, an owner, a wallet and a registration file. `agents.find` reads an agent from the registry on Celo:

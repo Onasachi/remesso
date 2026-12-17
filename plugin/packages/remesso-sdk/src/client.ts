@@ -174,7 +174,7 @@ export function createRemesso(opts: RemessoOptions = {}): Remesso {
     requests,
     events: makeEvents(ctx),
     webhooks: makeWebhooks(ctx),
-    agents: makeAgents(ctx, { send: remittances.send, getRequest: requests.get }),
+    agents: makeAgents(ctx, { send: remittances.send, getRequest: requests.get, verify: receipts.verify }),
     payLink(p) {
       const to = p.to ?? account?.address;
       if (!to) throw new Error("payLink needs to without an account");
