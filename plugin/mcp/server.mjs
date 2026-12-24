@@ -24840,7 +24840,7 @@ function makeRequests(ctx, deps) {
             schedule: String(scheduleId),
             ...contract ? { contract: checksum3(contract) } : {}
           });
-          return { status: out.status, signed: out.signed };
+          return { status: out.status, signed: out.signed, ...out.payment ? { payment: out.payment } : {} };
         } catch (e) {
           const unseen = e instanceof RemessoError && e.code === "conflict" && /hasn't been seen on-chain yet/.test(e.message);
           const serverError = e instanceof RemessoError && e.code === "http" && Number(e.details?.status) >= 500;
@@ -24848,6 +24848,29 @@ function makeRequests(ctx, deps) {
           await new Promise((res) => setTimeout(res, wait2));
         }
       }
+    },
+    /// Tell Remesso about a schedule you just created on the contract, so a
+    /// payment due now is sent within seconds instead of at the next scan.
+    /// Safe to repeat. Retries while the backend's node hasn't seen it yet.
+    async notify(scheduleId, opts = {}) {
+      const until = Date.now() + (opts.waitMs ?? 3e4);
+      for (let wait2 = 2e3; ; wait2 = Math.min(wait2 * 2, 8e3)) {
+        try {
+          const out = await call2({ action: "notify", schedule: String(scheduleId) });
+          return { payment: out.payment, ...out.reason ? { reason: out.reason } : {} };
+        } catch (e) {
+          const unseen = e instanceof RemessoError && e.code === "not_found";
+          const serverError = e instanceof RemessoError && e.code === "http" && Number(e.details?.status) >= 500;
+          if (!(unseen || serverError) || Date.now() + wait2 > until) throw e;
+          await new Promise((res) => setTimeout(res, wait2));
+        }
+      }
+    },
+    /// Record a signed invoice with Remesso, so the payment that settles it
+    /// names it (`invoiceId`) in payment events and webhooks. Idempotent.
+    async registerInvoice(invoice) {
+      const out = await call2({ action: "invoice", invoice });
+      return { invoiceId: out.invoiceId, reference: out.reference, requestId: out.requestId };
     },
     /// Turn a request down, for everyone: signed by the wallet it was sent
     /// to, or by an agent under a live policy from that wallet (`policyId`).
@@ -26513,7 +26536,14 @@ function makeInvoices(ctx, deps) {
       if (input.requestId) return await sign2(input);
       const account2 = ctx.requireAccount();
       const request2 = await deps.requests.create({ payer: prepared.message.payer, to: account2.address, amount: input.amount, token: input.token, runs: 1 });
-      return await sign2({ ...input, issuedAt: prepared.message.issuedAt, nonce: prepared.message.nonce, requestId: request2.id });
+      const signed = await sign2({ ...input, issuedAt: prepared.message.issuedAt, nonce: prepared.message.nonce, requestId: request2.id });
+      await deps.requests.registerInvoice(signed).catch(() => void 0);
+      return signed;
+    },
+    /** Record a signed invoice with Remesso, so payment events and webhooks carry its id. Idempotent. */
+    async register(invoice) {
+      await verify(invoice, { allowExpired: true });
+      return await deps.requests.registerInvoice(invoice);
     },
     verify,
     /** The immutable reservation pins this invoice to one signer/funding route even after an uncertain send. */
@@ -34070,7 +34100,7 @@ async function payTool({ to, amount, token: token2, memo, idempotency_key, allow
 }
 var server = new McpServer({
   name: "remesso-wallet",
-  version: "0.6.2",
+  version: "0.6.3",
   icons: [{ src: `${APP}/icon.png`, mimeType: "image/png", sizes: ["512x512"] }]
 });
 server.tool(
@@ -34319,12 +34349,23 @@ server.tool(
       const client2 = new x402Client(select);
       registerExactEvmScheme(client2, { signer: account, paymentRequirementsSelector: select });
       const res = await wrapFetchWithPayment(fetch, client2)(url, init);
-      const receipt = res.headers.get("PAYMENT-RESPONSE") ?? res.headers.get("X-PAYMENT-RESPONSE");
+      const raw = res.headers.get("PAYMENT-RESPONSE") ?? res.headers.get("X-PAYMENT-RESPONSE");
+      let receipt = null;
+      try {
+        receipt = raw ? decodePaymentResponseHeader(raw) : null;
+      } catch {
+        receipt = null;
+      }
+      const settled = receipt?.success === true;
       return ok({
         status: res.status,
-        paid: fmt(price, t),
+        paid: settled ? fmt(price, t) : null,
+        ...settled ? {} : {
+          signedFor: fmt(price, t),
+          note: `the seller gave no successful receipt, so this isn't counted as paid. A signed payment can still settle: check ${account.address}'s ${t.label} transfers on celoscan.io before paying this seller again.`
+        },
         topUpTx: topUp,
-        receipt: receipt ? decodePaymentResponseHeader(receipt) : null,
+        receipt,
         body: await res.text()
       });
     } catch (e) {
