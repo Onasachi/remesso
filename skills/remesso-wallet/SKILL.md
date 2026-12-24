@@ -51,6 +51,11 @@ a policy id the user names explicitly; you should rarely need it.
   `reference.required` is true, pay through its request with `request_id`.
 - For `pay_x402`, always set `max_amount` to what the user agreed to; the tool
   refuses a higher price before signing.
+- `pay_x402` counts a purchase as made only when `paid` is set, which needs
+  the seller's successful receipt. When `paid` is null and `signedFor` is set,
+  don't tell the user they paid, and don't retry right away: the signed
+  payment can still settle. Check the agent's transfers first, as its `note`
+  says.
 - After a payment, give the user the Celoscan link from the result.
 
 ## Requests addressed to the user
