@@ -139,12 +139,13 @@ export function ripioLink(side: "buy" | "cashout", c: Corridor, opts: { amount?:
   return `https://ramp.ripio.com/${side === "cashout" ? "off-ramp" : ""}?${q}`;
 }
 
-/// A Remesso send form, prefilled. The payer still reviews and signs every
-/// field; a link can fill a form, never pay.
-export function scheduleLink(c: Corridor, amount: number, every: string, to?: string) {
-  const q = new URLSearchParams({ token: c.symbol.toUpperCase(), amount: String(Math.round(amount)), every });
+/// Remesso's pay screen, prefilled for one payment. The payer still reviews
+/// and signs; a link can fill a form, never pay. `every` is accepted and
+/// ignored: since 2026-12-11 Remesso makes one payment at a time.
+export function scheduleLink(c: Corridor, amount: number, _every: string, to?: string) {
+  const q = new URLSearchParams({ token: c.symbol.toUpperCase(), amount: String(Math.round(amount)) });
   if (to && /^0x[0-9a-fA-F]{40}$/.test(to)) q.set("to", to);
-  return `${APP}/schedules/new?${q}`;
+  return `${APP}/pay?${q}`;
 }
 
 export const round = (n: number, dp: number) => Math.round(n * 10 ** dp) / 10 ** dp;

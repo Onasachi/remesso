@@ -148,7 +148,7 @@ Deno.serve(async (req) => {
         method: "POST",
         input: { action: "answer", id: "the request id", schedule: "the on-chain schedule id", contract: `optional, default ${V5.address}` },
         returns: {
-          payment: "sending (due now: the executor was woken and pays within seconds) | scheduled (due later) | not_runnable (with reason)",
+          payment: "sending (due now; the payer runs it with runNow, as remesso-sdk does) | scheduled (due later) | not_runnable (with reason)",
         },
       },
       invoice: {
