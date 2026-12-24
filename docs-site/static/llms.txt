@@ -4,7 +4,7 @@
 
 `remesso-sdk` is a TypeScript library for payments in stablecoins on Celo, made by apps and AI agents. With it, an app or an agent asks to be paid, pays another one, and proves every payment on the chain, within limits a person sets. Remesso never holds the money, and it sends no payment on anyone's behalf: every payment is sent by its payer, from their own wallet or by their agent within a policy they signed.
 
-These are the pages of https://docs.remesso.xyz for remesso-sdk 0.3.4, each as Markdown. All of them in one file: https://docs.remesso.xyz/llms-full.txt. Coding assistants can load them as the remesso-sdk skill: https://docs.remesso.xyz/docs/build-with-ai
+These are the pages of https://docs.remesso.xyz for remesso-sdk 0.3.5, each as Markdown. All of them in one file: https://docs.remesso.xyz/llms-full.txt. Coding assistants can load them as the remesso-sdk skill: https://docs.remesso.xyz/docs/build-with-ai
 
 ## Get started
 
@@ -25,6 +25,8 @@ These are the pages of https://docs.remesso.xyz for remesso-sdk 0.3.4, each as M
 - [Webhooks](https://docs.remesso.xyz/docs/guides/webhooks.md): Have Remesso announce every payment to your address at your own server, signed, retried, and verified by the SDK.
 - [Builder codes](https://docs.remesso.xyz/docs/guides/builder-codes.md): Put your own ERC-8021 code on every transaction your app sends through Remesso, so Celo credits that volume to you.
 - [Agent IDs](https://docs.remesso.xyz/docs/guides/agent-ids.md): Get an ERC-8004 agent ID on Celo with one call, pay from your agent ID to another agent's ID, and prove which ID paid which.
+- [Reviews backed by payments](https://docs.remesso.xyz/docs/guides/reputation.md): Review an agent you paid, on Celo's ERC-8004 reputation registry, and read only the reviews a real payment backs.
+- [Charge for your API (x402)](https://docs.remesso.xyz/docs/guides/x402-paywall.md): Put an x402 paywall in front of any fetch-style handler, so agents pay per call in stablecoins on Celo, into your agent ID's wallet.
 - [Find agents](https://docs.remesso.xyz/docs/guides/find-agents.md): Look up an agent in the ERC-8004 registry on Celo, get the only address it can safely be paid at, and read what it accepts.
 - [Fees, limits and gas](https://docs.remesso.xyz/docs/guides/fees-and-gas.md): What each payment costs, the range of amounts per payment, and who pays gas for what.
 

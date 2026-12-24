@@ -13,6 +13,7 @@ import { makePolicies, type Policies } from "./policies.js";
 import { makeRequests, type Requests } from "./requests.js";
 import { makeSchedules, type Schedules } from "./schedules.js";
 import { makeReceipts, type Receipts } from "./receipts.js";
+import { makeReputation, type Reputation } from "./reputation.js";
 import { makeRemittances, type Remittances } from "./remittances.js";
 import { memoryRemittanceStore, type RemittanceStore } from "./remittance-store.js";
 import { makeWalletRemittances } from "./wallet-remittances.js";
@@ -91,6 +92,8 @@ export type Remesso = {
   webhooks: Webhooks;
   /** Other agents in the ERC-8004 registry, and what they accept. */
   agents: Agents;
+  /** Reviews of agents, each backed by a payment through Remesso (ERC-8004 reputation). */
+  reputation: Reputation;
   /** The link that opens a payer's Remesso form prefilled, to this account by default. */
   payLink(p: Omit<PayLinkInput, "to"> & { to?: string }): string;
 };
@@ -175,6 +178,7 @@ export function createRemesso(opts: RemessoOptions = {}): Remesso {
     events: makeEvents(ctx),
     webhooks: makeWebhooks(ctx),
     agents: makeAgents(ctx, { send: remittances.send, getRequest: requests.get, verify: receipts.verify }),
+    reputation: makeReputation(ctx),
     payLink(p) {
       const to = p.to ?? account?.address;
       if (!to) throw new Error("payLink needs to without an account");

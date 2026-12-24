@@ -127,6 +127,10 @@ deno run --allow-all --config packages/remesso-sdk/deno.json --unstable-sloppy-i
 # agent ids: register two on the real ERC-8004 registry, pay id to id (wallet and
 # policy), prove it with agents.verifyPayment. Same fork on :8546; 16 checks.
 deno run --allow-all --config packages/remesso-sdk/deno.json --unstable-sloppy-imports scripts/fork-agent-ids.ts
+# payment-backed reviews on the real ERC-8004 reputation registry; same fork. 11 checks.
+deno run --allow-all --config packages/remesso-sdk/deno.json --unstable-sloppy-imports scripts/fork-reputation.ts
+# the x402 paywall (remesso-sdk/x402) against the official client and a fake facilitator
+deno test --config packages/remesso-sdk/deno.json --unstable-sloppy-imports --allow-read --allow-env --allow-net packages/remesso-sdk/test/x402.test.ts
 # buyer/seller developer example; `pay` previews, --send signs on mainnet (ask first)
 deno check --config examples/sdk.deno.json --unstable-sloppy-imports examples/agent-to-agent.ts
 # the whole loop on mainnet with the test wallet: a dry run unless --send (ask first).

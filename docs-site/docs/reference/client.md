@@ -129,6 +129,14 @@ Rewrites the ID's registration file with the same `input` as `register`. Only th
 
 `receipts.verify` by agent ID: `to` (and optionally `from`) are agent IDs, read from the registry at the payment's block. The paying ID's wallet must be the payer or the paying policy's agent key; pass `payer` when the money came from another wallet. Returns the proof with `toAgent` and `fromAgent`.
 
+### `reputation.review(agentId, input)`
+
+Reviews an agent you paid, on ERC-8004's reputation registry. `input` is `txHash` (your payment to the agent through Remesso), `score` (0–100), and optional `comment` and `endpoint`. Refuses a payment that isn't from you to that agent, or one you already reviewed. Returns `{ hash, index }`. See [reviews backed by payments](../guides/reputation.md).
+
+### `reputation.of(agentId)`
+
+The agent's `remesso-paid` reviews, each checked against its payment on-chain. Returns `{ paid, unbacked, count, average }`; only `paid` reviews count, one per payment.
+
 ### `receipts.verify(input)`
 
 Takes `txHash`, `from` (whose money moved), `to`, `token` and the exact decimal `amount` received. `policyId` or `scheduleId`, not both, says which payment; `memo` must match a policy payment's. `finality` is `"included"` by default, or `"finalized"`.

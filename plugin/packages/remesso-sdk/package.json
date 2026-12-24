@@ -1,6 +1,6 @@
 {
   "name": "remesso-sdk",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "Agent-to-agent stablecoin remittances on Celo: wallet and policy funding, verified receipts, invoices, recurring payments and signed webhooks. TypeScript on viem.",
   "type": "module",
   "exports": {
@@ -33,6 +33,11 @@
       "types": "./dist/signers.d.ts",
       "import": "./dist/signers.js",
       "default": "./dist/signers.js"
+    },
+    "./x402": {
+      "types": "./dist/x402.d.ts",
+      "import": "./dist/x402.js",
+      "default": "./dist/x402.js"
     }
   },
   "bin": {
