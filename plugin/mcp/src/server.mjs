@@ -504,7 +504,7 @@ async function payTool({ to, amount, token, memo, idempotency_key, allow_repeat 
 // The brand mark, for MCP hosts that show a server's icon (MCP 2025-11-25).
 const server = new McpServer({
   name: "remesso-wallet",
-  version: "0.6.2",
+  version: "0.6.3",
   icons: [{ src: `${APP}/icon.png`, mimeType: "image/png", sizes: ["512x512"] }],
 });
 
@@ -780,12 +780,23 @@ server.tool(
       const client = new x402Client(select);
       registerExactEvmScheme(client, { signer: account, paymentRequirementsSelector: select });
       const res = await wrapFetchWithPayment(fetch, client)(url, init);
-      const receipt = res.headers.get("PAYMENT-RESPONSE") ?? res.headers.get("X-PAYMENT-RESPONSE");
+      // Paid only on the seller's receipt of a settlement. A signature the
+      // seller refused (402 again) or answered with an error (500) is not a
+      // purchase, but it may still settle later, so a blind retry could pay
+      // twice: say what was signed and where to look instead.
+      const raw = res.headers.get("PAYMENT-RESPONSE") ?? res.headers.get("X-PAYMENT-RESPONSE");
+      let receipt = null;
+      try { receipt = raw ? decodePaymentResponseHeader(raw) : null; } catch { receipt = null; }
+      const settled = receipt?.success === true;
       return ok({
         status: res.status,
-        paid: fmt(price, t),
+        paid: settled ? fmt(price, t) : null,
+        ...(settled ? {} : {
+          signedFor: fmt(price, t),
+          note: `the seller gave no successful receipt, so this isn't counted as paid. A signed payment can still settle: check ${account.address}'s ${t.label} transfers on celoscan.io before paying this seller again.`,
+        }),
         topUpTx: topUp,
-        receipt: receipt ? decodePaymentResponseHeader(receipt) : null,
+        receipt,
         body: await res.text(),
       });
     } catch (e) {
