@@ -2,7 +2,7 @@
 
 > Agent payments on Celo, in TypeScript: ask, pay once, prove it on-chain.
 
-Every page of https://docs.remesso.xyz for remesso-sdk 0.3.5, in the order of its sidebar. Each page starts with a level-1 heading and its URL.
+Every page of https://docs.remesso.xyz for remesso-sdk 0.3.6, in the order of its sidebar. Each page starts with a level-1 heading and its URL.
 
 # Introduction
 
@@ -2333,6 +2333,49 @@ const suffix = attributionFor(["your_code"]); // pass it as viem's dataSuffix
 console.log(suffix);
 ```
 
+## See every payment your app creates
+
+Your users pay from their own wallets, so the payments your app creates come from many addresses. Your builder code ties them together: every wallet payment whose schedule carries your code is yours, whoever paid and whoever was paid. Agent policy payments carry no code Remesso records, so they aren't included.
+
+List them, free and without signing anything:
+
+```ts
+async function myAppsPayments() {
+  const { events, next } = await reader.events.list({ builderCode: "your_code" });
+  for (const e of events) console.log(e.amount, e.token, "to", e.to, "in", e.txHash);
+  return next; // pass back as `after` to get only what's new
+}
+```
+
+Or have them announced to your server as they happen. Claim your code once, from a wallet you keep, then subscribe like an address:
+
+```ts
+import { createServer } from "node:http";
+import { webhookHandler } from "remesso-sdk";
+import { toNodeListener } from "remesso-sdk/node";
+
+let secret: string | undefined;
+
+const handler = webhookHandler({
+  builderCode: "your_code",
+  secret: () => secret,
+  onPayment: (m) => console.log(m.type, m.data.amount, "to", m.data.to, m.data.txHash),
+});
+createServer(toNodeListener(handler)).listen(8787);
+
+async function subscribe() {
+  await seller.webhooks.claimBuilderCode("your_code");
+  const sub = await seller.webhooks.subscribe({ builderCode: "your_code", url: "https://you.example/remesso" });
+  secret = sub.secret; // shown once: store it
+}
+```
+
+The deliveries are the same `payment.received`, `payment.finalized` and `payment.removed` messages as an address's [webhooks](https://docs.remesso.xyz/docs/guides/webhooks), with the same signature, retries and `rotate`, `revoke` and `replay`, each given `builderCode` instead of `recipient`.
+
+A code is claimed first come, first served, and the claim only decides who manages its webhooks: the payments are public on-chain, and `events.list({ builderCode })` serves them to anyone. If someone else has claimed yours, write to the Remesso team.
+
+remesso.xyz/stats shows every integrator's payments by builder code, next to Remesso's totals.
+
 ## What it doesn't change
 
 The suffix sits after the calldata, where the contract never reads it. A builder code changes who is credited, never what a payment does: the recipient and the amount are the ones the payer signed.
@@ -4353,6 +4396,7 @@ One page of events: `Promise<{ events: PaymentEvent[]; next: number }>`. Pass `n
 | Field | Type | Description |
 |---|---|---|
 | `address` | `string` | Default: this account. |
+| `builderCode` | `string` | Instead of `address`: every wallet payment whose schedule carries this builder code, from any payer. `role` and `kinds` don't apply. See [builder codes](https://docs.remesso.xyz/docs/guides/builder-codes#see-every-payment-your-app-creates). |
 | `role` | `"to"`, `"from"`, `"agent"` or `"any"` | Which side of the event the address is on. Default `"any"`. |
 | `kinds` | `EventKind[]` | Any of `"run"`, `"schedule_created"`, `"policy_payment"`, `"policy_created"`, `"policy_revoked"`. |
 | `after` | `number` | Events with a `seq` above this. Default 0, from the start. |
@@ -4376,8 +4420,9 @@ Webhook subscriptions for the receiving address, each request signed by this cli
 | `rotate({ url, recipient? })` | `{ ok, secret, previousSecretValidUntil }` | A new signing secret. The old one keeps signing alongside it for a day. |
 | `revoke({ url, recipient? })` | `{ ok, state }` | Stops deliveries to `url`. |
 | `replay({ url, recipient?, days? })` | `{ ok, requeued, days }` | Sends failed deliveries from the last `days` (default 1) again. |
+| `claimBuilderCode(code)` | `{ ok, builderCode, owner }` | Claims a builder code for this account, first come first served, so it can manage the code's webhooks. |
 
-`recipient` defaults to this account.
+`recipient` defaults to this account. Pass `builderCode` instead of `recipient` to any of the four to manage the webhooks for a builder code you've claimed: every payment your app created, to any recipient. `webhookHandler` takes `builderCode` the same way.
 
 ## `agents.find(agentId)`
 
@@ -5847,6 +5892,12 @@ Report security issues privately to the Remesso maintainers, through the [reposi
 Source: https://docs.remesso.xyz/docs/resources/changelog
 
 Releases of [`remesso-sdk`](https://www.npmjs.com/package/remesso-sdk) on npm.
+
+## 0.3.6
+
+Not yet released.
+
+- **Every payment your app creates, by builder code.** `events.list({ builderCode })` lists every wallet payment whose schedule carries your code, from any of your users' wallets. `webhooks.claimBuilderCode` claims the code, and `webhooks.subscribe({ builderCode, url })` announces those payments to your server, with `webhookHandler({ builderCode })` on the receiving end. See [builder codes](https://docs.remesso.xyz/docs/guides/builder-codes#see-every-payment-your-app-creates).
 
 ## 0.3.5
 

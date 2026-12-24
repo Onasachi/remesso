@@ -331,6 +331,7 @@ One page of events: `Promise<{ events: PaymentEvent[]; next: number }>`. Pass `n
 | Field | Type | Description |
 |---|---|---|
 | `address` | `string` | Default: this account. |
+| `builderCode` | `string` | Instead of `address`: every wallet payment whose schedule carries this builder code, from any payer. `role` and `kinds` don't apply. See [builder codes](../guides/builder-codes.md#see-every-payment-your-app-creates). |
 | `role` | `"to"`, `"from"`, `"agent"` or `"any"` | Which side of the event the address is on. Default `"any"`. |
 | `kinds` | `EventKind[]` | Any of `"run"`, `"schedule_created"`, `"policy_payment"`, `"policy_created"`, `"policy_revoked"`. |
 | `after` | `number` | Events with a `seq` above this. Default 0, from the start. |
@@ -354,8 +355,9 @@ Webhook subscriptions for the receiving address, each request signed by this cli
 | `rotate({ url, recipient? })` | `{ ok, secret, previousSecretValidUntil }` | A new signing secret. The old one keeps signing alongside it for a day. |
 | `revoke({ url, recipient? })` | `{ ok, state }` | Stops deliveries to `url`. |
 | `replay({ url, recipient?, days? })` | `{ ok, requeued, days }` | Sends failed deliveries from the last `days` (default 1) again. |
+| `claimBuilderCode(code)` | `{ ok, builderCode, owner }` | Claims a builder code for this account, first come first served, so it can manage the code's webhooks. |
 
-`recipient` defaults to this account.
+`recipient` defaults to this account. Pass `builderCode` instead of `recipient` to any of the four to manage the webhooks for a builder code you've claimed: every payment your app created, to any recipient. `webhookHandler` takes `builderCode` the same way.
 
 ## `agents.find(agentId)`
 

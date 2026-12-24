@@ -5,6 +5,12 @@ description: What changed in each release of remesso-sdk.
 
 Releases of [`remesso-sdk`](https://www.npmjs.com/package/remesso-sdk) on npm.
 
+## 0.3.6
+
+Not yet released.
+
+- **Every payment your app creates, by builder code.** `events.list({ builderCode })` lists every wallet payment whose schedule carries your code, from any of your users' wallets. `webhooks.claimBuilderCode` claims the code, and `webhooks.subscribe({ builderCode, url })` announces those payments to your server, with `webhookHandler({ builderCode })` on the receiving end. See [builder codes](../guides/builder-codes.md#see-every-payment-your-app-creates).
+
 ## 0.3.5
 
 Released 24 December 2026.

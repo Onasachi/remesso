@@ -5,7 +5,11 @@
 /// read from the chain; this only filters them. Public and unauthenticated,
 /// like the other agent endpoints: it serves what anyone can read on-chain.
 ///
-///   GET ?address=0x…        required
+///   GET ?address=0x…        required, unless builderCode is given
+///       &builderCode=<code>       instead of address: every schedule run whose
+///                                 schedule carries this ERC-8021 code, which
+///                                 is how an integrator sees the payments its
+///                                 app created from any user's wallet
 ///       &role=to|from|agent|any   which side of the event the address is on (any)
 ///       &kind=run,policy_payment  run | schedule_created | policy_payment |
 ///                                 policy_created | policy_revoked (all)
@@ -41,7 +45,11 @@ Deno.serve(async (req) => {
 
   const q = new URL(req.url).searchParams;
   const address = (q.get("address") ?? "").toLowerCase();
-  if (!/^0x[0-9a-f]{40}$/.test(address)) return json({ error: "address must be a 0x address" }, 400);
+  const builderCode = q.get("builderCode");
+  if (builderCode !== null && !/^[a-z0-9_]{1,32}$/.test(builderCode)) {
+    return json({ error: "builderCode must be 1 to 32 of a-z, 0-9 and _" }, 400);
+  }
+  if (builderCode === null && !/^0x[0-9a-f]{40}$/.test(address)) return json({ error: "address (a 0x address) or builderCode is required" }, 400);
   const role = q.get("role") ?? "any";
   if (!ROLES.includes(role)) return json({ error: `role must be one of ${ROLES.join(", ")}` }, 400);
   const kinds = q.get("kind") ? q.get("kind")!.split(",").map((k) => k.trim()) : [];
@@ -51,10 +59,16 @@ Deno.serve(async (req) => {
   if (!Number.isSafeInteger(after) || after < 0) return json({ error: "after must be a seq from a previous page" }, 400);
   const limit = Math.min(Math.max(Number(q.get("limit") ?? 100) || 100, 1), 500);
 
-  let query = db.from("payment_events").select(COLUMNS).gt("seq", after).order("seq").limit(limit);
-  if (role === "any") query = query.or(`to_address.eq.${address},from_address.eq.${address},agent.eq.${address}`);
-  else query = query.eq(role === "to" ? "to_address" : role === "from" ? "from_address" : "agent", address);
-  if (kinds.length) query = query.in("kind", kinds);
+  // A builder code's events are runs only: role and kind don't apply.
+  let query;
+  if (builderCode !== null) {
+    query = db.rpc("builder_code_events", { p_code: builderCode, p_after: after, p_limit: limit }).select(COLUMNS);
+  } else {
+    query = db.from("payment_events").select(COLUMNS).gt("seq", after).order("seq").limit(limit);
+    if (role === "any") query = query.or(`to_address.eq.${address},from_address.eq.${address},agent.eq.${address}`);
+    else query = query.eq(role === "to" ? "to_address" : role === "from" ? "from_address" : "agent", address);
+    if (kinds.length) query = query.in("kind", kinds);
+  }
 
   const { data, error } = await query;
   if (error) {

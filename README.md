@@ -90,7 +90,7 @@ npm install remesso-sdk viem
 ```
 
 The SDK is how apps and agents integrate the whole layer: TypeScript on viem,
-Celo mainnet, version 0.3.5.
+Celo mainnet, version 0.3.6.
 
 ```ts
 import { createRemesso } from "remesso-sdk";
