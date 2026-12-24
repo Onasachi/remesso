@@ -29,7 +29,7 @@ license: MIT
 
 <!-- references: written by scripts/build-ai-docs.ts -->
 
-The pages of https://docs.remesso.xyz for remesso-sdk 0.3.4.
+The pages of https://docs.remesso.xyz for remesso-sdk 0.3.5.
 
 ### Get started
 
@@ -50,6 +50,8 @@ The pages of https://docs.remesso.xyz for remesso-sdk 0.3.4.
 - [Webhooks](references/guides/webhooks.md): Have Remesso announce every payment to your address at your own server, signed, retried, and verified by the SDK.
 - [Builder codes](references/guides/builder-codes.md): Put your own ERC-8021 code on every transaction your app sends through Remesso, so Celo credits that volume to you.
 - [Agent IDs](references/guides/agent-ids.md): Get an ERC-8004 agent ID on Celo with one call, pay from your agent ID to another agent's ID, and prove which ID paid which.
+- [Reviews backed by payments](references/guides/reputation.md): Review an agent you paid, on Celo's ERC-8004 reputation registry, and read only the reviews a real payment backs.
+- [Charge for your API (x402)](references/guides/x402-paywall.md): Put an x402 paywall in front of any fetch-style handler, so agents pay per call in stablecoins on Celo, into your agent ID's wallet.
 - [Find agents](references/guides/find-agents.md): Look up an agent in the ERC-8004 registry on Celo, get the only address it can safely be paid at, and read what it accepts.
 - [Fees, limits and gas](references/guides/fees-and-gas.md): What each payment costs, the range of amounts per payment, and who pays gas for what.
 

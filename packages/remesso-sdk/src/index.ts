@@ -54,3 +54,5 @@ export { memoryInvoiceStore, INVOICE_DOMAIN, INVOICE_TYPES, invoiceTypedData, in
 export type { PayeeProfile } from "./vendor/payee-profile.js";
 export { type PayLink, type PayLinkInput, parsePayLink, payLink } from "./links.js";
 export { memoryStore, type PaymentRecord, type PaymentStore } from "./store.js";
+export type { GiveReviewInput, PaidReview, ReputationSummary } from "./reputation.js";
+export { PAID_TAG } from "./reputation.js";

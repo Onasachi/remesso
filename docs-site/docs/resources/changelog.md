@@ -5,6 +5,13 @@ description: What changed in each release of remesso-sdk.
 
 Releases of [`remesso-sdk`](https://www.npmjs.com/package/remesso-sdk) on npm.
 
+## 0.3.5
+
+Not yet released.
+
+- **Charge for your API over x402.** `x402Paywall` from the new `remesso-sdk/x402` entry puts a paywall in front of any fetch-style handler. Agents pay per call in USDC, USD₮, USA₮ or Ripio's local currencies, into your agent ID's wallet or an address. It verifies before your handler runs, charges only when the handler succeeds, and reads with the standard `@x402/fetch` client. See [Charge for your API](../guides/x402-paywall.md).
+- **Reviews backed by payments.** `reputation.review` writes a review to ERC-8004's reputation registry on Celo, naming the payment it is about. `reputation.of` counts only reviews whose payment, from the reviewer to the agent, checks out on-chain. See [Reviews backed by payments](../guides/reputation.md).
+
 ## 0.3.4
 
 Released 17 December 2026.

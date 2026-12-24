@@ -16,6 +16,10 @@ export const CHAIN_ID = deployment.chain.chainId;
 export const EXECUTOR = deployment.contracts.RemessoExecutorV5.address as Address;
 export const ALLOWANCE = deployment.contracts.RemessoAgentAllowance.address as Address;
 export const REGISTRY = deployment.contracts.ERC8004IdentityRegistry.address as Address;
+/// ERC-8004's reputation registry on Celo. Not in the deployment manifest
+/// (Remesso doesn't deploy or own it); its getIdentityRegistry() is REGISTRY,
+/// which test/reputation.test.ts checks on the fork test.
+export const REPUTATION = "0x8004BAa17C55a88189AE136b182e5fdA19dE9b63" as Address;
 /// Stored as a schedule's trigger, address(1) means "whoever is Remesso's
 /// executor now", so a key rotation moves the grant.
 export const CURRENT_EXECUTOR = deployment.contracts.RemessoExecutorV5.currentExecutorSentinel as Address;

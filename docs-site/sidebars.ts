@@ -24,6 +24,8 @@ const sidebars: SidebarsConfig = {
         "guides/webhooks",
         "guides/builder-codes",
         "guides/agent-ids",
+        "guides/reputation",
+        "guides/x402-paywall",
         "guides/find-agents",
         "guides/fees-and-gas",
       ],
