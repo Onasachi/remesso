@@ -85,6 +85,7 @@ await Deno.writeTextFile(`${tmp}/deno.json`, JSON.stringify({
     "remesso-sdk/dev": `${ROOT}/packages/remesso-sdk/src/dev.ts`,
     "remesso-sdk/tools": `${ROOT}/packages/remesso-sdk/src/tools.ts`,
     "remesso-sdk/signers": `${ROOT}/packages/remesso-sdk/src/signers.ts`,
+    "remesso-sdk/x402": `${ROOT}/packages/remesso-sdk/src/x402.ts`,
     "postgres": "npm:postgres@3.4.5",
     "viem": "npm:viem@2.57.7",
     "viem/": "npm:/viem@2.57.7/",
