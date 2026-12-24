@@ -27,6 +27,7 @@ removes the protection against paying twice on a retry.
 | Remesso's API | `payment_requests` and `decline_request` | your human's wallet address, to list the requests addressed to it; a declined request's id and the agent's signed decline |
 | Remesso's API | `pay`, the top-up in `pay_x402`, and the read tools that look up policies | the agent's address, to find the spending policies that name it, and a request's id when you pay one. Nothing is stored for these reads |
 | The x402 seller you name | `pay_x402` only | your request to that URL and a payment authorisation signed by the agent. That seller's own privacy terms apply |
+| vet402 (`vet402.com`) | `pay_x402` only, and only when you set `VET402_API_KEY` | a SHA-256 hash of the HTTP method and the seller's URL without its query string, the Celo network id (`eip155:42220`), the API key, and your IP address, as with any web request |
 | Remesso's connector (`remesso.xyz/mcp`), bundled since 0.3.1 | its tools, when Claude calls them | the addresses and amounts you give it. If you sign in there for hands-free payments, your email too; see the [Remesso privacy policy](https://remesso.xyz/privacy) |
 
 The plugin sends no analytics or telemetry and keeps no logs of its own.

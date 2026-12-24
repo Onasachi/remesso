@@ -19,6 +19,7 @@ import { gasNeeded, PAY_GAS } from "../../packages/remesso-sdk/src/context.ts";
 import { RemessoError } from "../../packages/remesso-sdk/src/errors.ts";
 import { payeeProfile, uriSource } from "./payee-profile.mjs";
 import { safeFetchText } from "./safe-fetch.mjs";
+import { checkSeller } from "./vet402.mjs";
 import { createClient, http, parseAbi, getAddress, isAddress, formatUnits, parseUnits } from "viem";
 import {
   readContract, getBalance, getGasPrice, simulateContract, getChainId,
@@ -752,6 +753,8 @@ server.tool(
       if (!pick) return fail(`the seller does not take ${t.label} on Celo; it offers ${accepts.map((a) => `${a.asset} on ${a.network}`).join(", ")}`);
       const price = BigInt(pick.amount ?? pick.maxAmountRequired);
       if (price > maxUnits) return fail(`price ${fmt(price, t)} is above max_amount ${max_amount}. Nothing signed.`);
+      const seller = await checkSeller(url, method);
+      if (seller?.recommendation === "BLOCK") return fail(`vet402 answers BLOCK for this seller (${seller.reasons.join(", ")}). Nothing topped up, nothing signed.`);
 
       // 2. Top up the agent's own float through the policy if it is short.
       let float = await pub.readContract({ address: t.address, abi: ERC20, functionName: "balanceOf", args: [account.address] });
@@ -796,6 +799,7 @@ server.tool(
           note: `the seller gave no successful receipt, so this isn't counted as paid. A signed payment can still settle: check ${account.address}'s ${t.label} transfers on celoscan.io before paying this seller again.`,
         }),
         topUpTx: topUp,
+        ...(seller ? { seller } : {}),
         receipt,
         body: await res.text(),
       });

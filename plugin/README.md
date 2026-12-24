@@ -68,7 +68,8 @@ from Remesso, pay up to 0.01"*, *"What can you still spend today?"*
 - **Network calls:** the Celo RPC (`forno.celo.org`, or `REMESSO_RPC_URL`),
   Remesso's API for `request_payment`
   (`engaboljiqudghvzmebq.supabase.co`), and only the x402 URLs you ask it to
-  pay. Every transaction carries an ERC-8021 attribution tag
+  pay. If you set `VET402_API_KEY`, `pay_x402` also asks `vet402.com` about
+  the seller first and stops on `BLOCK`. Every transaction carries an ERC-8021 attribution tag
   (`remesso`).
 - **Not audited.** The contract has 15 tests including a fuzz test of the
   daily cap, and an end-to-end run on mainnet, but no person has audited it.
