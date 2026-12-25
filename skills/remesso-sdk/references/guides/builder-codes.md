@@ -108,6 +108,49 @@ const suffix = attributionFor(["your_code"]); // pass it as viem's dataSuffix
 console.log(suffix);
 ```
 
+## See every payment your app creates
+
+Your users pay from their own wallets, so the payments your app creates come from many addresses. Your builder code ties them together: every wallet payment whose schedule carries your code is yours, whoever paid and whoever was paid. Agent policy payments carry no code Remesso records, so they aren't included.
+
+List them, free and without signing anything:
+
+```ts
+async function myAppsPayments() {
+  const { events, next } = await reader.events.list({ builderCode: "your_code" });
+  for (const e of events) console.log(e.amount, e.token, "to", e.to, "in", e.txHash);
+  return next; // pass back as `after` to get only what's new
+}
+```
+
+Or have them announced to your server as they happen. Claim your code once, from a wallet you keep, then subscribe like an address:
+
+```ts
+import { createServer } from "node:http";
+import { webhookHandler } from "remesso-sdk";
+import { toNodeListener } from "remesso-sdk/node";
+
+let secret: string | undefined;
+
+const handler = webhookHandler({
+  builderCode: "your_code",
+  secret: () => secret,
+  onPayment: (m) => console.log(m.type, m.data.amount, "to", m.data.to, m.data.txHash),
+});
+createServer(toNodeListener(handler)).listen(8787);
+
+async function subscribe() {
+  await seller.webhooks.claimBuilderCode("your_code");
+  const sub = await seller.webhooks.subscribe({ builderCode: "your_code", url: "https://you.example/remesso" });
+  secret = sub.secret; // shown once: store it
+}
+```
+
+The deliveries are the same `payment.received`, `payment.finalized` and `payment.removed` messages as an address's [webhooks](./webhooks.md), with the same signature, retries and `rotate`, `revoke` and `replay`, each given `builderCode` instead of `recipient`.
+
+A code is claimed first come, first served, and the claim only decides who manages its webhooks: the payments are public on-chain, and `events.list({ builderCode })` serves them to anyone. If someone else has claimed yours, write to the Remesso team.
+
+remesso.xyz/stats shows every integrator's payments by builder code, next to Remesso's totals.
+
 ## What it doesn't change
 
 The suffix sits after the calldata, where the contract never reads it. A builder code changes who is credited, never what a payment does: the recipient and the amount are the ones the payer signed.

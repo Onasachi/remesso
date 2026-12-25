@@ -128,3 +128,7 @@ verify_jwt = true
 
 [functions.paycrest-webhook]
 verify_jwt = false
+
+# The public dashboard's figures (remesso.xyz/stats): on-chain data, no address.
+[functions.payment-stats]
+verify_jwt = false

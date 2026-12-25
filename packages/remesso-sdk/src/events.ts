@@ -49,6 +49,12 @@ export type PaymentEvent = {
 export type EventQuery = {
   /** Default: this account. */
   address?: string;
+  /**
+   * Instead of an address: every schedule run whose schedule carries this
+   * ERC-8021 builder code, which is every wallet payment your app created,
+   * from whichever user's wallet. `role` and `kinds` don't apply.
+   */
+  builderCode?: string;
   /** Which side of the event the address is on. Default any. */
   role?: "to" | "from" | "agent" | "any";
   kinds?: EventKind[];
@@ -60,6 +66,11 @@ export type EventQuery = {
 
 export function makeEvents(ctx: Ctx) {
   async function list(q: EventQuery = {}): Promise<{ events: PaymentEvent[]; next: number }> {
+    if (q.builderCode !== undefined) {
+      if (!/^[a-z0-9_]{1,32}$/.test(q.builderCode)) throw new RemessoError("invalid", "builderCode must be 1 to 32 of a-z, 0-9 and _");
+      const params = new URLSearchParams({ builderCode: q.builderCode, after: String(q.after ?? 0), limit: String(q.limit ?? 100) });
+      return await ctx.get<{ events: PaymentEvent[]; next: number }>(`${ctx.endpoints.paymentEvents}?${params}`);
+    }
     const address = (q.address ? checksum(q.address) : ctx.account?.address)?.toLowerCase();
     if (!address) throw new RemessoError("invalid", "address is required without an account");
     const params = new URLSearchParams({ address, role: q.role ?? "any", after: String(q.after ?? 0), limit: String(q.limit ?? 100) });

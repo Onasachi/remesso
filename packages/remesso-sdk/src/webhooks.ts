@@ -12,7 +12,14 @@ import type { Ctx } from "./context.js";
 import { ALLOWANCE, CHAIN_ID, checksum, EXECUTOR } from "./deployment.js";
 import { RemessoError } from "./errors.js";
 import { verify } from "./vendor/standard-webhooks.js";
-import { WEBHOOK_DOMAIN, type WebhookActionName, webhookTypedData } from "./vendor/webhook-actions.js";
+import {
+  BUILDER_CODE,
+  type BuilderCodeActionName,
+  builderCodeTypedData,
+  WEBHOOK_DOMAIN,
+  type WebhookActionName,
+  webhookTypedData,
+} from "./vendor/webhook-actions.js";
 
 export type WebhookType = "payment.received" | "payment.finalized" | "payment.removed";
 
@@ -69,7 +76,13 @@ export type WebhookHandlerOptions = {
    */
   secret?: Secrets | (() => Secrets | Promise<Secrets>);
   /** The address or addresses you subscribe. Challenges for any other are refused. */
-  recipient: string | string[];
+  recipient?: string | string[];
+  /**
+   * The builder code or codes you subscribe: every payment your app created,
+   * to any recipient. Challenges for any other code are refused. Give this,
+   * `recipient`, or both.
+   */
+  builderCode?: string | string[];
   /** Called per verified attempt, for every type including `payment.removed`. Deduplicate the business action on `data.txHash` and `data.logIndex`; one payment arrives more than once. Throw to retry. */
   onPayment(message: WebhookMessage): void | Promise<void>;
 };
@@ -115,14 +128,17 @@ export async function parseWebhook(raw: string, headers: Headers | Record<string
 /// from `remesso-sdk/node`. It answers the subscription challenge for your
 /// own address, verifies every delivery, and calls `onPayment`.
 export function webhookHandler(opts: WebhookHandlerOptions): (req: Request) => Promise<Response> {
-  const recipients = new Set([opts.recipient].flat().map((r) => checksum(r).toLowerCase()));
+  const recipients = new Set([opts.recipient ?? []].flat().map((r) => checksum(r).toLowerCase()));
+  const codes = new Set([opts.builderCode ?? []].flat());
+  if (!recipients.size && !codes.size) throw new RemessoError("invalid", "webhookHandler needs a recipient or a builderCode");
+  for (const c of codes) if (!BUILDER_CODE.test(c)) throw new RemessoError("invalid", `builder code ${c} must be 1 to 32 of a-z, 0-9 and _`);
   const reply = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
   return async (req) => {
     if (req.method !== "POST") return reply(405, { error: "POST only" });
     const raw = await req.text();
-    let body: { type?: string; data?: { challenge?: string; recipient?: string } };
+    let body: { type?: string; data?: { challenge?: string; recipient?: string; builderCode?: string } };
     try {
       body = JSON.parse(raw);
       if (!body || typeof body !== "object") return reply(400, { error: "not a webhook message" });
@@ -135,7 +151,9 @@ export function webhookHandler(opts: WebhookHandlerOptions): (req: Request) => P
     // let a stranger point their deliveries here.
     if (body.type === "webhook.verification") {
       const who = String(body.data?.recipient ?? "").toLowerCase();
-      if (!recipients.has(who) || !body.data?.challenge) return reply(403, { error: "not an address this endpoint receives for" });
+      const code = String(body.data?.builderCode ?? "");
+      const mine = body.data?.builderCode !== undefined ? codes.has(code) : recipients.has(who);
+      if (!mine || !body.data?.challenge) return reply(403, { error: "not an address or builder code this endpoint receives for" });
       return reply(200, { challenge: body.data.challenge });
     }
 
@@ -147,7 +165,11 @@ export function webhookHandler(opts: WebhookHandlerOptions): (req: Request) => P
     } catch (e) {
       return reply((e as RemessoError).code === "invalid" ? 400 : 401, { error: (e as Error).message });
     }
-    if (!recipients.has(message.data.to.toLowerCase())) return reply(403, { error: "not an address this endpoint receives for" });
+    // A builder code's deliveries go to any recipient; the signature, with the
+    // secret only that subscription has, is what says they're for you.
+    if (!codes.size && !recipients.has(message.data.to.toLowerCase())) {
+      return reply(403, { error: "not an address this endpoint receives for" });
+    }
     try {
       await opts.onPayment(message);
     } catch (e) {
@@ -169,25 +191,50 @@ export function makeWebhooks(ctx: Ctx) {
     return await ctx.post<Record<string, unknown>>(ctx.endpoints.webhooks, { ...unsigned, signature, ...extra });
   }
 
+  async function actForCode(action: BuilderCodeActionName, code: string, url: string, extra: Record<string, unknown> = {}) {
+    const account = ctx.requireAccount();
+    if (!ctx.wallet) throw new RemessoError("no_account", "managing webhooks needs an account that can sign");
+    if (!BUILDER_CODE.test(code)) throw new RemessoError("invalid", "builderCode must be 1 to 32 of a-z, 0-9 and _");
+    const nonce = bytesToHex(crypto.getRandomValues(new Uint8Array(16))).slice(2);
+    const expiry = Math.floor(Date.now() / 1000) + 600;
+    const unsigned = { code, owner: account.address, url, chainId: WEBHOOK_DOMAIN.chainId, action, nonce, expiry };
+    const signature = await ctx.wallet.signTypedData({ account, ...builderCodeTypedData(unsigned) } as never);
+    return await ctx.post<Record<string, unknown>>(ctx.endpoints.webhooks, {
+      action, builderCode: code, owner: account.address, url, chainId: unsigned.chainId, nonce, expiry, signature, ...extra,
+    });
+  }
+  type Target = { url: string; recipient?: string; builderCode?: string };
+  const run = (action: WebhookActionName, t: Target, extra: Record<string, unknown> = {}) =>
+    t.builderCode !== undefined ? actForCode(action, t.builderCode, t.url, extra) : act(action, t.url, t.recipient, extra);
+
   return {
-    /// Start receiving this address's payments at `url` (https). The endpoint
+    /**
+     * Claim your builder code, so this account can manage its webhooks. First
+     * come, first served; once per code. The payments themselves are public:
+     * `events.list({ builderCode })` needs no claim.
+     */
+    async claimBuilderCode(code: string) {
+      return await actForCode("claim", code, "") as { ok: true; builderCode: string; owner: Address };
+    },
+    /// Start receiving this address's payments at `url` (https), or, with
+    /// `builderCode`, every payment your app created. The endpoint
     /// must already answer the challenge: run `webhookHandler` there first.
     /// The signing secret is returned once: store it.
-    async subscribe(input: { url: string; recipient?: string }) {
-      const out = await act("subscribe", input.url, input.recipient);
-      return out as { ok: true; subscription: string; recipient: Address; url: string; state: "active"; secret: string };
+    async subscribe(input: Target) {
+      const out = await run("subscribe", input);
+      return out as { ok: true; subscription: string; recipient?: Address; builderCode?: string; url: string; state: "active"; secret: string };
     },
     /// A new signing secret. The old one keeps signing alongside it for a day.
-    async rotate(input: { url: string; recipient?: string }) {
-      return await act("rotate", input.url, input.recipient) as { ok: true; secret: string; previousSecretValidUntil: string };
+    async rotate(input: Target) {
+      return await run("rotate", input) as { ok: true; secret: string; previousSecretValidUntil: string };
     },
     /// Stop.
-    async revoke(input: { url: string; recipient?: string }) {
-      return await act("revoke", input.url, input.recipient) as { ok: true; state: "revoked" };
+    async revoke(input: Target) {
+      return await run("revoke", input) as { ok: true; state: "revoked" };
     },
     /// Send failed deliveries from the last `days` (1 to 7) again.
-    async replay(input: { url: string; recipient?: string; days?: number }) {
-      return await act("replay", input.url, input.recipient, { days: input.days ?? 1 }) as { ok: true; requeued: number; days: number };
+    async replay(input: Target & { days?: number }) {
+      return await run("replay", input, { days: input.days ?? 1 }) as { ok: true; requeued: number; days: number };
     },
   };
 }

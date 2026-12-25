@@ -29,7 +29,7 @@ export async function runDeliveries(db: SupabaseClient, send: Send, deadline = D
 async function queueAll(db: SupabaseClient, deadline: number): Promise<number> {
   const { data: subs, error } = await db
     .from("webhook_subscriptions")
-    .select("id, address, cursor_seq")
+    .select("id, address, builder_code, cursor_seq")
     .eq("state", "active")
     .order("updated_at")
     .limit(SUBSCRIPTIONS_PER_PASS);
@@ -38,7 +38,7 @@ async function queueAll(db: SupabaseClient, deadline: number): Promise<number> {
   for (const s of subs ?? []) {
     if (Date.now() > deadline) break;
     try {
-      queued += await queueOne(db, s as { id: string; address: string; cursor_seq: number });
+      queued += await queueOne(db, s as Sub);
     } catch (e) {
       // One subscription's trouble doesn't hold up the others.
       console.error(`deliver-webhooks: queueing for ${s.id} failed`, (e as Error).message);
@@ -47,15 +47,23 @@ async function queueAll(db: SupabaseClient, deadline: number): Promise<number> {
   return queued;
 }
 
-async function queueOne(db: SupabaseClient, s: { id: string; address: string; cursor_seq: number }): Promise<number> {
-  const { data, error } = await db
-    .from("payment_events")
-    .select(EVENT_COLUMNS)
-    .eq("to_address", s.address)
-    .in("kind", ["run", "policy_payment"])
-    .gt("seq", s.cursor_seq)
-    .order("seq")
-    .limit(EVENTS_PER_SUBSCRIPTION);
+type Sub = { id: string; address: string; builder_code: string | null; cursor_seq: number };
+
+async function queueOne(db: SupabaseClient, s: Sub): Promise<number> {
+  // An address hears about payments to it; a builder code about every run of
+  // a schedule its app created (`builder_code_events`), whoever paid.
+  const { data, error } = s.builder_code
+    ? await db
+      .rpc("builder_code_events", { p_code: s.builder_code, p_after: s.cursor_seq, p_limit: EVENTS_PER_SUBSCRIPTION })
+      .select(EVENT_COLUMNS)
+    : await db
+      .from("payment_events")
+      .select(EVENT_COLUMNS)
+      .eq("to_address", s.address)
+      .in("kind", ["run", "policy_payment"])
+      .gt("seq", s.cursor_seq)
+      .order("seq")
+      .limit(EVENTS_PER_SUBSCRIPTION);
   if (error) throw new Error(`payment_events: ${error.message}`);
   const events = (data ?? []) as unknown as EventRow[];
   if (!events.length) return 0;

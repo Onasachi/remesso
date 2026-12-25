@@ -4,7 +4,7 @@
 
 `remesso-sdk` is a TypeScript library for payments in stablecoins on Celo, made by apps and AI agents. With it, an app or an agent asks to be paid, pays another one, and proves every payment on the chain, within limits a person sets. Remesso never holds the money, and it sends no payment on anyone's behalf: every payment is sent by its payer, from their own wallet or by their agent within a policy they signed.
 
-These are the pages of https://docs.remesso.xyz for remesso-sdk 0.3.5, each as Markdown. All of them in one file: https://docs.remesso.xyz/llms-full.txt. Coding assistants can load them as the remesso-sdk skill: https://docs.remesso.xyz/docs/build-with-ai
+These are the pages of https://docs.remesso.xyz for remesso-sdk 0.3.6, each as Markdown. All of them in one file: https://docs.remesso.xyz/llms-full.txt. Coding assistants can load them as the remesso-sdk skill: https://docs.remesso.xyz/docs/build-with-ai
 
 ## Get started
 

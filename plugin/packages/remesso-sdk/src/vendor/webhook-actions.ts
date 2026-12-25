@@ -137,3 +137,57 @@ export function checkAction(
     },
   };
 }
+
+// ---- builder codes (`builder-code-actions.ts` checks the requests) ----
+
+/// A builder code's webhooks: every payment an integrator's app creates, from
+/// whichever of its users' wallets. The code has no address of its own, so a
+/// wallet claims it once, first come first served, and signs for it.
+export const BUILDER_CODE_TYPES = {
+  BuilderCodeAction: [
+    { name: "code", type: "string" },
+    { name: "owner", type: "address" },
+    { name: "url", type: "string" },
+    { name: "chainId", type: "uint256" },
+    { name: "action", type: "string" },
+    { name: "nonce", type: "string" },
+    { name: "expiry", type: "uint64" },
+  ],
+} as const;
+
+/// claim:     take the code, if nobody has. `url` is not used and may be "".
+/// subscribe: announce the code's payments at `url`.
+/// rotate, revoke, replay: as for an address subscription.
+export const BUILDER_CODE_ACTIONS = ["claim", "subscribe", "rotate", "revoke", "replay"] as const;
+export type BuilderCodeActionName = (typeof BUILDER_CODE_ACTIONS)[number];
+
+/// Celo's builder-code charset, as `erc8021.ts` writes and reads codes.
+export const BUILDER_CODE = /^[a-z0-9_]{1,32}$/;
+
+export type BuilderCodeAction = {
+  code: string;
+  owner: `0x${string}`;
+  url: string;
+  chainId: number;
+  action: BuilderCodeActionName;
+  nonce: string;
+  expiry: number;
+  signature: `0x${string}`;
+};
+
+export function builderCodeTypedData(a: Omit<BuilderCodeAction, "signature">) {
+  return {
+    domain: WEBHOOK_DOMAIN,
+    types: BUILDER_CODE_TYPES,
+    primaryType: "BuilderCodeAction" as const,
+    message: {
+      code: a.code,
+      owner: a.owner,
+      url: a.url,
+      chainId: BigInt(a.chainId),
+      action: a.action,
+      nonce: a.nonce,
+      expiry: BigInt(a.expiry),
+    },
+  };
+}
